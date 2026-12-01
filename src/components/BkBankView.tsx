@@ -10,6 +10,7 @@ import {
   ArrowUp,
   ArrowDown,
   ArrowLeftRight,
+  RotateCcw,
 } from 'lucide-react';
 import { useLpjStore } from '../store/lpjStore';
 import { buildMonthlyDinasBooks } from '../utils/dinasBooksBuilder';
@@ -30,6 +31,8 @@ export const BkBankView: React.FC = () => {
     deleteTransaction,
     openProfileModal,
     openSwapRenumberModal,
+    openRestoreModal,
+    undoSnapshots,
     swapTransactionNomorBukti,
     setActiveTab,
     showToast,
@@ -148,6 +151,17 @@ export const BkBankView: React.FC = () => {
           >
             <ArrowLeftRight className="w-4 h-4 text-purple-900" />
             <span>Urutkan &amp; Tukar</span>
+          </button>
+
+          <button
+            onClick={openRestoreModal}
+            className="flex items-center space-x-1.5 bg-sky-400 hover:bg-sky-300 text-purple-950 text-xs font-black px-3.5 py-2 rounded-xl shadow-md transition active:scale-95 cursor-pointer"
+            title="Pulihkan perubahan terakhir jika hasil perubahan tidak sesuai keinginan"
+          >
+            <RotateCcw className="w-4 h-4 text-purple-950" />
+            <span>
+              Restore{undoSnapshots && undoSnapshots.length > 0 ? ` (${undoSnapshots.length})` : ''}
+            </span>
           </button>
 
           <button

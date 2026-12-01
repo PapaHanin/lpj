@@ -14,6 +14,7 @@ import {
   KategoriPekerja,
   BangunanProyek,
   PajakRowItem,
+  DataSnapshot,
 } from '../types';
 import {
   INITIAL_PROFILE,
@@ -48,8 +49,12 @@ import {
   SAMPLE_IMAGE_PAJAK_ROWS,
   generatePajakRowsFromTransactions,
   filterOnlyTaxableRows,
+  detectTaxForTransaction,
 } from '../utils/pajakUtils';
-import { buildUpdatedLinkedPajakUraian } from '../utils/dinasTemplateUtils';
+import {
+  buildUpdatedLinkedPajakUraian,
+  getNextDinasBuktiNumber,
+} from '../utils/dinasTemplateUtils';
 
 export interface ModalPreset {
   metode?: TransactionMetode;
@@ -108,10 +113,16 @@ interface LpjState {
   printModalDocTitle: string;
   toast: ToastNotification | null;
 
-  // Backup & Storage Modal State
+  // Backup & Storage Modal State + Titik Pulih Otomatis (Undo Snapshots)
   isBackupModalOpen: boolean;
+  backupModalInitialTab: 'backup' | 'restore' | 'guide';
+  undoSnapshots: DataSnapshot[];
   openBackupModal: () => void;
+  openRestoreModal: () => void;
   closeBackupModal: () => void;
+  saveManualSnapshot: (label?: string) => void;
+  restoreSnapshot: (snapshotId?: string) => boolean;
+  deleteUndoSnapshot: (snapshotId: string) => void;
   restoreBackupData: (payload: any) => boolean;
 
   // Rapikan Transaksi Lama ke Format Dinas Modal
@@ -119,7 +130,7 @@ interface LpjState {
   openRapikanModal: () => void;
   closeRapikanModal: () => void;
   applyBatchDinasCleanup: (
-    updates: { id: string; uraian: string; penerima: string }[],
+    updates: { id: string; uraian: string; penerima: string; pengeluaran?: number }[],
     options?: { updateLinkedTaxRows?: boolean }
   ) => void;
 
@@ -151,6 +162,12 @@ interface LpjState {
       nomorBuktiSetor: string;
       nomorNtpn: string;
     }
+  ) => void;
+  markTaxRowAsUnpaid: (pajakRowId: string) => void;
+  markMultipleTaxRowsStatus: (
+    pajakRowIds: string[],
+    targetStatus: 'BELUM' | 'SUDAH',
+    options?: { tanggalSetor?: string }
   ) => void;
   updateTransaction: (
     id: string,
@@ -286,6 +303,141 @@ interface LpjState {
   }) => number;
 }
 
+function getMonthKeyFromTanggal(tanggal: string): string | null {
+  const my = extractMonthAndYear(tanggal);
+  if (!my) return null;
+  const idx = BULAN_LIST.findIndex((m) => m.toLowerCase() === my.month.toLowerCase());
+  const pad = String(idx >= 0 ? idx + 1 : 8).padStart(2, '0');
+  return `${my.year}-${pad}`;
+}
+
+/**
+ * Jika salah satu baris pajak yang diklik berasal dari auto-generate bulanan
+ * (karena bulan tersebut belum memiliki baris tersimpan di state.pajakRows),
+ * materialisasikan seluruh baris pajak bulan tersebut agar transaksi lain di bulan
+ * yang sama tidak hilang saat groupPajakRowsByMonthlyBooks beralih membaca state.pajakRows.
+ */
+function materializeAutoMonthsForTaxIds(
+  existingRows: PajakRowItem[],
+  transactions: Transaction[],
+  targetIds: string[]
+): PajakRowItem[] {
+  const existingIdSet = new Set(existingRows.map((r) => r.id));
+  const missingIds = targetIds.filter((id) => !existingIdSet.has(id));
+  if (missingIds.length === 0 || transactions.length === 0) {
+    return existingRows;
+  }
+
+  const storedMonthKeys = new Set<string>();
+  existingRows.forEach((r) => {
+    const mk = getMonthKeyFromTanggal(r.tanggal);
+    if (mk) storedMonthKeys.add(mk);
+  });
+
+  const txsByMonth = new Map<string, Transaction[]>();
+  transactions.forEach((t) => {
+    const mk = getMonthKeyFromTanggal(t.tanggal);
+    if (!mk) return;
+    const arr = txsByMonth.get(mk) || [];
+    arr.push(t);
+    txsByMonth.set(mk, arr);
+  });
+
+  const workingRows = [...existingRows];
+  const missingSet = new Set(missingIds);
+
+  txsByMonth.forEach((txsInMonth, mk) => {
+    if (storedMonthKeys.has(mk)) return;
+    const autoRows = generatePajakRowsFromTransactions(txsInMonth);
+    if (autoRows.some((r) => missingSet.has(r.id))) {
+      autoRows.forEach((r) => {
+        if (!existingIdSet.has(r.id)) {
+          workingRows.push(r);
+          existingIdSet.add(r.id);
+        }
+      });
+    }
+  });
+
+  return workingRows;
+}
+
+const MAX_UNDO_SNAPSHOTS = 5;
+
+function cloneForSnapshot<T>(val: T): T {
+  try {
+    return JSON.parse(JSON.stringify(val));
+  } catch {
+    return val;
+  }
+}
+
+function buildSnapshotFromState(
+  state: Pick<
+    LpjState,
+    'profile' | 'transactions' | 'pajakRows' | 'bangunanList' | 'absenTukangList' | 'customBahanList'
+  >,
+  label: string
+): DataSnapshot {
+  return {
+    id: `snap-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+    savedAt: new Date().toISOString(),
+    label,
+    profile: cloneForSnapshot(state.profile),
+    transactions: cloneForSnapshot(state.transactions),
+    pajakRows: cloneForSnapshot(state.pajakRows),
+    bangunanList: cloneForSnapshot(state.bangunanList),
+    absenTukangList: cloneForSnapshot(state.absenTukangList),
+    customBahanList: cloneForSnapshot(state.customBahanList),
+  };
+}
+
+function pushUndoSnapshot(
+  state: Pick<
+    LpjState,
+    | 'undoSnapshots'
+    | 'profile'
+    | 'transactions'
+    | 'pajakRows'
+    | 'bangunanList'
+    | 'absenTukangList'
+    | 'customBahanList'
+  >,
+  label: string
+): DataSnapshot[] {
+  const snap = buildSnapshotFromState(state, label);
+  return [snap, ...(state.undoSnapshots || [])].slice(0, MAX_UNDO_SNAPSHOTS);
+}
+
+function matchDetectedTaxNominal(
+  pajakRow: PajakRowItem,
+  detectedTaxes: ReturnType<typeof detectTaxForTransaction>
+): number | null {
+  if (!detectedTaxes || detectedTaxes.length === 0) return null;
+  const jp = (pajakRow.jenisPajak || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const uLower = (pajakRow.uraian || '').toLowerCase();
+
+  let matched = null as (typeof detectedTaxes)[number] | null;
+  if (jp === 'PPN' || (!jp && uLower.includes('ppn'))) {
+    matched = detectedTaxes.find((t) => t.jenisPajak.toUpperCase() === 'PPN') || null;
+  } else if (jp === 'PPH22' || (!jp && (uLower.includes('pph 22') || uLower.includes('pph22')))) {
+    matched =
+      detectedTaxes.find((t) => t.jenisPajak.toUpperCase().replace(/[^A-Z0-9]/g, '') === 'PPH22') ||
+      null;
+  } else if (jp.includes('DAERAH') || jp.includes('PBJT') || uLower.includes('pbjt') || uLower.includes('pajak daerah')) {
+    matched =
+      detectedTaxes.find((t) => t.jenisPajak.toLowerCase().includes('daerah')) || null;
+  } else if (jp.includes('4') || uLower.includes('pph 4') || uLower.includes('pasal 4')) {
+    matched = detectedTaxes.find((t) => t.jenisPajak.includes('4')) || null;
+  } else if (jp.includes('23') || uLower.includes('pph 23')) {
+    matched = detectedTaxes.find((t) => t.jenisPajak.includes('23')) || null;
+  } else if (jp.includes('21') || uLower.includes('pph 21')) {
+    matched = detectedTaxes.find((t) => t.jenisPajak.includes('21')) || null;
+  }
+
+  return matched ? matched.nominal : null;
+}
+
 export const useLpjStore = create<LpjState>()(
   persist(
     (set) => ({
@@ -321,10 +473,56 @@ export const useLpjStore = create<LpjState>()(
       printModalDocTitle: 'Buku Kas Umum (BKU)',
       toast: null,
 
-      // Backup & Storage Modal State
+      // Backup & Storage Modal State + Undo Snapshots
       isBackupModalOpen: false,
-      openBackupModal: () => set({ isBackupModalOpen: true }),
+      backupModalInitialTab: 'backup',
+      undoSnapshots: [],
+      openBackupModal: () => set({ isBackupModalOpen: true, backupModalInitialTab: 'backup' }),
+      openRestoreModal: () => set({ isBackupModalOpen: true, backupModalInitialTab: 'restore' }),
       closeBackupModal: () => set({ isBackupModalOpen: false }),
+      saveManualSnapshot: (label) =>
+        set((state) => ({
+          undoSnapshots: pushUndoSnapshot(
+            state,
+            label || `Titik Pulih Manual (${state.transactions.length} transaksi)`
+          ),
+        })),
+      restoreSnapshot: (snapshotId) => {
+        let restored = false;
+        set((state) => {
+          const list = state.undoSnapshots || [];
+          const target = snapshotId ? list.find((s) => s.id === snapshotId) : list[0];
+          if (!target) return state;
+
+          // Simpan kondisi sesaat sebelum restore agar restore pun tetap bisa di-undo
+          const preRestoreSnap = buildSnapshotFromState(
+            state,
+            `Sebelum Restore (${target.label})`
+          );
+          const remainingSnaps = [
+            preRestoreSnap,
+            ...list.filter((s) => s.id !== target.id),
+          ].slice(0, MAX_UNDO_SNAPSHOTS);
+
+          restored = true;
+          return {
+            profile: cloneForSnapshot(target.profile),
+            transactions: cloneForSnapshot(target.transactions),
+            pajakRows: cloneForSnapshot(target.pajakRows),
+            bangunanList: cloneForSnapshot(target.bangunanList),
+            absenTukangList: cloneForSnapshot(target.absenTukangList),
+            customBahanList: cloneForSnapshot(target.customBahanList),
+            undoSnapshots: remainingSnaps,
+            isRapikanModalOpen: false,
+            isBackupModalOpen: false,
+          };
+        });
+        return restored;
+      },
+      deleteUndoSnapshot: (snapshotId) =>
+        set((state) => ({
+          undoSnapshots: (state.undoSnapshots || []).filter((s) => s.id !== snapshotId),
+        })),
 
       // Rapikan Transaksi Lama ke Format Dinas Modal
       isRapikanModalOpen: false,
@@ -333,40 +531,77 @@ export const useLpjStore = create<LpjState>()(
       applyBatchDinasCleanup: (updates, options) =>
         set((state) => {
           if (!updates || updates.length === 0) return state;
+          const undoSnapshots = pushUndoSnapshot(
+            state,
+            `Sebelum Rapikan Format Dinas (${updates.length} transaksi)`
+          );
           const updateMap = new Map(updates.map((u) => [u.id, u]));
 
           const nextTransactions = state.transactions.map((tx) => {
             const patch = updateMap.get(tx.id);
             if (!patch) return tx;
+            const shouldUpdateNominal =
+              patch.pengeluaran !== undefined &&
+              patch.pengeluaran > 0 &&
+              tx.jenis === 'PENGELUARAN' &&
+              !isTarikTunaiOrSp2d(tx);
+
             return {
               ...tx,
               uraian: patch.uraian,
               penerima: patch.penerima,
+              pengeluaran: shouldUpdateNominal ? patch.pengeluaran! : tx.pengeluaran,
             };
           });
 
           let nextPajakRows = state.pajakRows;
           if (options?.updateLinkedTaxRows !== false && state.pajakRows.length > 0) {
-            const nomorBuktiMap = new Map<string, { uraian: string; penerima: string }>();
+            const updatedTxById = new Map<string, Transaction>();
+            const updatedTxByBukti = new Map<string, Transaction>();
             nextTransactions.forEach((tx) => {
-              if (updateMap.has(tx.id) && tx.nomorBukti) {
-                nomorBuktiMap.set(tx.nomorBukti.trim(), {
-                  uraian: tx.uraian,
-                  penerima: tx.penerima || '',
-                });
+              if (updateMap.has(tx.id)) {
+                updatedTxById.set(tx.id, tx);
+                if (tx.nomorBukti) {
+                  updatedTxByBukti.set(tx.nomorBukti.trim(), tx);
+                }
               }
             });
 
             nextPajakRows = state.pajakRows.map((p) => {
-              const directPatch = p.linkedTxId ? updateMap.get(p.linkedTxId) : undefined;
-              const byBuktiPatch =
-                !directPatch && p.nomorBukti ? nomorBuktiMap.get(p.nomorBukti.trim()) : undefined;
-              const matched = directPatch || byBuktiPatch;
-              if (!matched) return p;
+              const matchedTx =
+                (p.linkedTxId ? updatedTxById.get(p.linkedTxId) : undefined) ||
+                (p.nomorBukti ? updatedTxByBukti.get(p.nomorBukti.trim()) : undefined);
+              if (!matchedTx) return p;
+
+              const updatedUraian = buildUpdatedLinkedPajakUraian(
+                p,
+                matchedTx.uraian,
+                matchedTx.penerima || ''
+              );
+
+              // Hitung ulang nominal pajak jika nilai pengeluaran/DPP transaksi induk berubah
+              const patch = updateMap.get(matchedTx.id);
+              const nominalChanged =
+                patch?.pengeluaran !== undefined &&
+                state.transactions.find((orig) => orig.id === matchedTx.id)?.pengeluaran !==
+                  matchedTx.pengeluaran;
+
+              if (nominalChanged && !p.isNihilTax) {
+                const detectedTaxes = detectTaxForTransaction(matchedTx);
+                const newTaxNominal = matchDetectedTaxNominal(p, detectedTaxes);
+                if (newTaxNominal !== null && newTaxNominal > 0) {
+                  return {
+                    ...p,
+                    uraian: updatedUraian,
+                    penerimaan: p.penerimaan > 0 ? newTaxNominal : 0,
+                    pengeluaran: p.pengeluaran > 0 && p.penerimaan === 0 ? newTaxNominal : p.pengeluaran,
+                  };
+                }
+              }
 
               return {
                 ...p,
-                uraian: buildUpdatedLinkedPajakUraian(p, matched.uraian, matched.penerima),
+                uraian: updatedUraian,
               };
             });
           }
@@ -374,6 +609,7 @@ export const useLpjStore = create<LpjState>()(
           return {
             transactions: nextTransactions,
             pajakRows: nextPajakRows,
+            undoSnapshots,
             isRapikanModalOpen: false,
           };
         }),
@@ -383,7 +619,11 @@ export const useLpjStore = create<LpjState>()(
           if (!data || !data.profile || !Array.isArray(data.transactions)) {
             return false;
           }
-          set({
+          set((state) => ({
+            undoSnapshots: pushUndoSnapshot(
+              state,
+              `Sebelum Restore JSON (${data.profile.namaSekolah || 'Backup'})`
+            ),
             profile: {
               ...INITIAL_PROFILE,
               ...data.profile,
@@ -414,7 +654,7 @@ export const useLpjStore = create<LpjState>()(
             selectedAbsenWeekId: data.absenTukangList?.[0]?.id || 'absen-minggu-4',
             customBahanList: Array.isArray(data.customBahanList) ? data.customBahanList : [],
             isBackupModalOpen: false,
-          });
+          }));
           return true;
         } catch {
           return false;
@@ -461,7 +701,11 @@ export const useLpjStore = create<LpjState>()(
           };
         }),
 
-      setPajakRows: (rows) => set({ pajakRows: rows }),
+      setPajakRows: (rows) =>
+        set((state) => ({
+          undoSnapshots: pushUndoSnapshot(state, 'Sebelum Ubah Daftar BKU Pajak'),
+          pajakRows: rows,
+        })),
 
       addPajakRow: (row) =>
         set((state) => ({
@@ -511,11 +755,13 @@ export const useLpjStore = create<LpjState>()(
 
       syncPajakFromTransactions: () =>
         set((state) => ({
+          undoSnapshots: pushUndoSnapshot(state, 'Sebelum Sinkronisasi Ulang BKU Pajak'),
           pajakRows: generatePajakRowsFromTransactions(state.transactions),
         })),
 
       cleanUntaxedPajakRows: () =>
         set((state) => ({
+          undoSnapshots: pushUndoSnapshot(state, 'Sebelum Bersihkan Baris Non-Pajak'),
           pajakRows: filterOnlyTaxableRows(state.pajakRows),
         })),
 
@@ -664,7 +910,13 @@ export const useLpjStore = create<LpjState>()(
 
       markTaxRowAsPaid: (pajakRowId, { tanggalSetor, nomorBuktiSetor, nomorNtpn }) =>
         set((state) => {
-          const sourceRow = state.pajakRows.find((r) => r.id === pajakRowId);
+          const workingRows = materializeAutoMonthsForTaxIds(
+            state.pajakRows,
+            state.transactions,
+            [pajakRowId]
+          );
+          const sourceRow = workingRows.find((r) => r.id === pajakRowId);
+
           if (!sourceRow || sourceRow.penerimaan <= 0) return state;
 
           const cleanDate = formatToSlashDate(tanggalSetor);
@@ -696,7 +948,7 @@ export const useLpjStore = create<LpjState>()(
             setorUraian = `Setor ${setorUraian}`;
           }
 
-          const updatedRows = state.pajakRows.map((r) =>
+          const updatedRows = workingRows.map((r) =>
             r.id === pajakRowId
               ? {
                   ...r,
@@ -705,6 +957,39 @@ export const useLpjStore = create<LpjState>()(
                 }
               : r
           );
+
+          // Cek apakah sudah ada baris setor pasangan agar tidak ganda
+          const normJp = (val?: string) => (val || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+          const alreadyHasSetor = updatedRows.some(
+            (s) =>
+              s.id !== pajakRowId &&
+              s.pengeluaran === sourceRow!.penerimaan &&
+              (!sourceRow!.linkedTxId || !s.linkedTxId || s.linkedTxId === sourceRow!.linkedTxId) &&
+              (!normJp(sourceRow!.jenisPajak) ||
+                !normJp(s.jenisPajak) ||
+                normJp(sourceRow!.jenisPajak) === normJp(s.jenisPajak)) &&
+              s.statusSetor !== 'BELUM' &&
+              workingRows.filter(
+                (p) =>
+                  p.penerimaan === sourceRow!.penerimaan &&
+                  (!sourceRow!.linkedTxId || !p.linkedTxId || p.linkedTxId === sourceRow!.linkedTxId) &&
+                  (!normJp(sourceRow!.jenisPajak) ||
+                    !normJp(p.jenisPajak) ||
+                    normJp(sourceRow!.jenisPajak) === normJp(p.jenisPajak))
+              ).length <=
+                updatedRows.filter(
+                  (outR) =>
+                    outR.pengeluaran === sourceRow!.penerimaan &&
+                    (!sourceRow!.linkedTxId || !outR.linkedTxId || outR.linkedTxId === sourceRow!.linkedTxId) &&
+                    (!normJp(sourceRow!.jenisPajak) ||
+                      !normJp(outR.jenisPajak) ||
+                      normJp(sourceRow!.jenisPajak) === normJp(outR.jenisPajak))
+                ).length
+          );
+
+          if (alreadyHasSetor) {
+            return { pajakRows: updatedRows };
+          }
 
           const setorRow: PajakRowItem = {
             id: `pjk-setor-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
@@ -724,6 +1009,223 @@ export const useLpjStore = create<LpjState>()(
 
           return {
             pajakRows: [...updatedRows, setorRow],
+          };
+        }),
+
+      markTaxRowAsUnpaid: (pajakRowId) =>
+        set((state) => {
+          const workingRows = materializeAutoMonthsForTaxIds(
+            state.pajakRows,
+            state.transactions,
+            [pajakRowId]
+          );
+          const targetRow = workingRows.find((r) => r.id === pajakRowId);
+
+          if (!targetRow) return state;
+
+          const normJp = (val?: string) => (val || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+          // Jika user klik baris Setor/Pengeluaran, cari baris Pungutan pasangannya lalu hapus baris setornya
+          if (targetRow.pengeluaran > 0 && targetRow.penerimaan === 0) {
+            const partnerIdx = workingRows.findIndex((r) => {
+              if (r.id === targetRow!.id || r.penerimaan !== targetRow!.pengeluaran) return false;
+              if (targetRow!.linkedTxId && r.linkedTxId && targetRow!.linkedTxId !== r.linkedTxId) return false;
+              const jp1 = normJp(targetRow!.jenisPajak);
+              const jp2 = normJp(r.jenisPajak);
+              if (jp1 && jp2 && jp1 !== jp2) return false;
+              return true;
+            });
+
+            const nextRows = workingRows
+              .filter((r) => r.id !== targetRow!.id)
+              .map((r, i) =>
+                partnerIdx >= 0 && r.id === workingRows[partnerIdx].id
+                  ? {
+                      ...r,
+                      statusSetor: 'BELUM' as const,
+                      keteranganSetor: 'Belum setor',
+                    }
+                  : r
+              );
+            return { pajakRows: nextRows };
+          }
+
+          // User klik baris Pungutan/Penerimaan -> tandai BELUM dan hapus 1 baris setor pasangannya (jika ada)
+          if (targetRow.penerimaan > 0 && !targetRow.isNihilTax) {
+            const targetIdx = workingRows.findIndex((r) => r.id === targetRow!.id);
+            const targetJp = normJp(targetRow.jenisPajak);
+
+            // Cari kandidat baris setor setelah/di mana saja dalam list
+            const matchSetorIdx = (startFrom: number) =>
+              workingRows.findIndex((s, idx) => {
+                if (idx < startFrom) return false;
+                if (s.id === targetRow!.id) return false;
+                if (s.pengeluaran !== targetRow!.penerimaan || s.penerimaan !== 0) return false;
+                const isSetorLike =
+                  s.isTaxRow ||
+                  /^(disetor|dibayarkan|setor)/i.test((s.uraian || '').trim());
+                if (!isSetorLike) return false;
+                if (targetRow!.linkedTxId && s.linkedTxId && targetRow!.linkedTxId !== s.linkedTxId) {
+                  return false;
+                }
+                const sJp = normJp(s.jenisPajak);
+                if (targetJp && sJp && targetJp !== sJp) return false;
+                return true;
+              });
+
+            let setorIdx = matchSetorIdx(targetIdx + 1);
+            if (setorIdx === -1) {
+              setorIdx = matchSetorIdx(0);
+            }
+
+            const nextRows = workingRows
+              .filter((_, idx) => idx !== setorIdx)
+              .map((r) =>
+                r.id === targetRow!.id
+                  ? {
+                      ...r,
+                      statusSetor: 'BELUM' as const,
+                      keteranganSetor: 'Belum setor',
+                    }
+                  : r
+              );
+
+            return { pajakRows: nextRows };
+          }
+
+          return state;
+        }),
+
+      markMultipleTaxRowsStatus: (pajakRowIds, targetStatus, options) =>
+        set((state) => {
+          if (!pajakRowIds || pajakRowIds.length === 0) return state;
+          const workingRows = materializeAutoMonthsForTaxIds(
+            state.pajakRows,
+            state.transactions,
+            pajakRowIds
+          );
+
+          const normJp = (val?: string) => (val || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+          if (targetStatus === 'BELUM') {
+            const idSet = new Set(pajakRowIds);
+            const rowsToRemoveIds = new Set<string>();
+            const rowsToMarkBelumIds = new Set<string>();
+
+            workingRows.forEach((r, idx) => {
+              if (!idSet.has(r.id)) return;
+              if (r.pengeluaran > 0 && r.penerimaan === 0) {
+                rowsToRemoveIds.add(r.id);
+                const partner = workingRows.find((p) => {
+                  if (p.penerimaan !== r.pengeluaran) return false;
+                  if (r.linkedTxId && p.linkedTxId && r.linkedTxId !== p.linkedTxId) return false;
+                  const jp1 = normJp(r.jenisPajak);
+                  const jp2 = normJp(p.jenisPajak);
+                  if (jp1 && jp2 && jp1 !== jp2) return false;
+                  return true;
+                });
+                if (partner) rowsToMarkBelumIds.add(partner.id);
+              } else if (r.penerimaan > 0 && !r.isNihilTax) {
+                rowsToMarkBelumIds.add(r.id);
+                const rJp = normJp(r.jenisPajak);
+                const findPair = (startFrom: number) =>
+                  workingRows.find((s, sIdx) => {
+                    if (sIdx < startFrom || rowsToRemoveIds.has(s.id) || s.id === r.id) return false;
+                    if (s.pengeluaran !== r.penerimaan || s.penerimaan !== 0) return false;
+                    if (r.linkedTxId && s.linkedTxId && r.linkedTxId !== s.linkedTxId) return false;
+                    const sJp = normJp(s.jenisPajak);
+                    if (rJp && sJp && rJp !== sJp) return false;
+                    return s.isTaxRow || /^(disetor|dibayarkan|setor)/i.test((s.uraian || '').trim());
+                  });
+                const pair = findPair(idx + 1) || findPair(0);
+                if (pair) rowsToRemoveIds.add(pair.id);
+              }
+            });
+
+            return {
+              pajakRows: workingRows
+                .filter((r) => !rowsToRemoveIds.has(r.id))
+                .map((r) =>
+                  rowsToMarkBelumIds.has(r.id)
+                    ? { ...r, statusSetor: 'BELUM' as const, keteranganSetor: 'Belum setor' }
+                    : r
+                ),
+            };
+          }
+
+          // targetStatus === 'SUDAH'
+          const idSet = new Set(pajakRowIds);
+          const cleanDateOverride = options?.tanggalSetor
+            ? formatToSlashDate(options.tanggalSetor)
+            : undefined;
+          let bpnOffset = 0;
+          let bpdOffset = 0;
+          const appendedSetorRows: PajakRowItem[] = [];
+
+          const updatedRows = workingRows.map((r) => {
+            if (!idSet.has(r.id) || r.penerimaan <= 0 || r.isNihilTax) return r;
+
+            const rJp = normJp(r.jenisPajak);
+            const hasPair =
+              r.statusSetor !== 'BELUM' &&
+              workingRows.some((s) => {
+                if (s.id === r.id || s.pengeluaran !== r.penerimaan || s.penerimaan !== 0) return false;
+                if (r.linkedTxId && s.linkedTxId && r.linkedTxId !== s.linkedTxId) return false;
+                const sJp = normJp(s.jenisPajak);
+                if (rJp && sJp && rJp !== sJp) return false;
+                return true;
+              });
+
+            if (!hasPair) {
+              const tglSetor = cleanDateOverride || formatToSlashDate(r.tanggal);
+              const isDaerah =
+                rJp.includes('DAERAH') ||
+                rJp.includes('PBJT') ||
+                r.uraian.toLowerCase().includes('pbjt') ||
+                r.uraian.toLowerCase().includes('pajak daerah');
+              const noBukti = isDaerah
+                ? getNextDinasBuktiNumber('BPD', tglSetor, state.transactions, [...workingRows, ...appendedSetorRows], bpdOffset++)
+                : getNextDinasBuktiNumber('BPN', tglSetor, state.transactions, [...workingRows, ...appendedSetorRows], bpnOffset++);
+
+              let setorUraian = r.uraian
+                .replace(/^pungutan\s+/i, 'Setor ')
+                .replace(/^potongan\s+/i, 'Setor ')
+                .replace(/^diterima\s+/i, 'Setor ')
+                .replace(/\s*\(memiliki SKA\)/i, '')
+                .replace(/\s*\(non-SKA\)/i, '')
+                .replace(/\s*\(5%\s*x\s*50%[^)]*\)/i, '')
+                .replace(/\s{2,}/g, ' ')
+                .trim();
+              if (!/^setor\s/i.test(setorUraian)) {
+                setorUraian = `Setor ${setorUraian}`;
+              }
+
+              appendedSetorRows.push({
+                id: `pjk-setor-${Date.now()}-${appendedSetorRows.length}-${Math.random().toString(36).substring(2, 6)}`,
+                tanggal: tglSetor,
+                nomorBukti: noBukti,
+                uraian: setorUraian,
+                penerimaan: 0,
+                pengeluaran: r.penerimaan,
+                isTaxRow: true,
+                jenisPajak: r.jenisPajak,
+                jenisBuktiPajak: isDaerah ? 'NTPD' : 'NTPN',
+                nomorBuktiPajak: '-',
+                statusSetor: 'SUDAH',
+                linkedTxId: r.linkedTxId,
+                metodeSumber: r.metodeSumber,
+              });
+            }
+
+            return {
+              ...r,
+              statusSetor: 'SUDAH' as const,
+              keteranganSetor: undefined,
+            };
+          });
+
+          return {
+            pajakRows: [...updatedRows, ...appendedSetorRows],
           };
         }),
 
@@ -778,8 +1280,13 @@ export const useLpjStore = create<LpjState>()(
           );
 
           const allTxs = sortTransactionsChronologically(updatedList);
+          const targetOld = state.transactions.find((tx) => tx.id === id);
 
           return {
+            undoSnapshots: pushUndoSnapshot(
+              state,
+              `Sebelum Edit (${targetOld?.nomorBukti || id})`
+            ),
             transactions: allTxs,
             isTransactionModalOpen: false,
             transactionToEdit: null,
@@ -787,14 +1294,21 @@ export const useLpjStore = create<LpjState>()(
         }),
 
       deleteTransaction: (id) =>
-        set((state) => ({
-          transactions: state.transactions.filter((tx) => tx.id !== id),
-          pajakRows: state.pajakRows.filter((r) => r.linkedTxId !== id),
-          selectedTransactionIdForKwitansi:
-            state.selectedTransactionIdForKwitansi === id
-              ? state.transactions.find((tx) => tx.id !== id)?.id || null
-              : state.selectedTransactionIdForKwitansi,
-        })),
+        set((state) => {
+          const target = state.transactions.find((tx) => tx.id === id);
+          return {
+            undoSnapshots: pushUndoSnapshot(
+              state,
+              `Sebelum Hapus (${target?.nomorBukti || id})`
+            ),
+            transactions: state.transactions.filter((tx) => tx.id !== id),
+            pajakRows: state.pajakRows.filter((r) => r.linkedTxId !== id),
+            selectedTransactionIdForKwitansi:
+              state.selectedTransactionIdForKwitansi === id
+                ? state.transactions.find((tx) => tx.id !== id)?.id || null
+                : state.selectedTransactionIdForKwitansi,
+          };
+        }),
 
       deleteMultipleTransactions: (ids) =>
         set((state) => {
@@ -805,6 +1319,10 @@ export const useLpjStore = create<LpjState>()(
             : state.selectedTransactionIdForKwitansi;
 
           return {
+            undoSnapshots: pushUndoSnapshot(
+              state,
+              `Sebelum Hapus Massal (${ids.length} transaksi)`
+            ),
             transactions: remaining,
             pajakRows: state.pajakRows.filter((r) => !r.linkedTxId || !idSet.has(r.linkedTxId)),
             selectedTransactionIdForKwitansi: nextSelectedKwitansi,

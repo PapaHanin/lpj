@@ -1,4 +1,11 @@
-import { ProjectProfile, Transaction, BangunanProyek, AbsenMingguanTukang, CustomBahanItem } from '../types';
+import {
+  ProjectProfile,
+  Transaction,
+  BangunanProyek,
+  AbsenMingguanTukang,
+  CustomBahanItem,
+  PajakRowItem,
+} from '../types';
 
 export interface BackupDataPayload {
   app: string;
@@ -10,12 +17,14 @@ export interface BackupDataPayload {
     tahunAnggaran: string;
     bulanLaporan: string;
     totalTransactions: number;
+    totalPajakRows?: number;
     totalBangunan: number;
     totalAbsenWeeks: number;
   };
   data: {
     profile: ProjectProfile;
     transactions: Transaction[];
+    pajakRows?: PajakRowItem[];
     bangunanList?: BangunanProyek[];
     absenTukangList?: AbsenMingguanTukang[];
     customBahanList?: CustomBahanItem[];
@@ -25,6 +34,7 @@ export interface BackupDataPayload {
 export const createBackupPayload = (state: {
   profile: ProjectProfile;
   transactions: Transaction[];
+  pajakRows?: PajakRowItem[];
   bangunanList?: BangunanProyek[];
   absenTukangList?: AbsenMingguanTukang[];
   customBahanList?: CustomBahanItem[];
@@ -39,12 +49,14 @@ export const createBackupPayload = (state: {
       tahunAnggaran: state.profile.tahunAnggaran || '',
       bulanLaporan: state.profile.bulanLaporan || '',
       totalTransactions: state.transactions?.length || 0,
+      totalPajakRows: state.pajakRows?.length || 0,
       totalBangunan: state.bangunanList?.length || 0,
       totalAbsenWeeks: state.absenTukangList?.length || 0,
     },
     data: {
       profile: state.profile,
       transactions: state.transactions,
+      pajakRows: state.pajakRows || [],
       bangunanList: state.bangunanList || [],
       absenTukangList: state.absenTukangList || [],
       customBahanList: state.customBahanList || [],
@@ -105,12 +117,14 @@ export const validateBackupPayload = (
       tahunAnggaran: dataToVerify.profile.tahunAnggaran || '',
       bulanLaporan: dataToVerify.profile.bulanLaporan || '',
       totalTransactions: dataToVerify.transactions.length,
+      totalPajakRows: Array.isArray(dataToVerify.pajakRows) ? dataToVerify.pajakRows.length : 0,
       totalBangunan: Array.isArray(dataToVerify.bangunanList) ? dataToVerify.bangunanList.length : 0,
       totalAbsenWeeks: Array.isArray(dataToVerify.absenTukangList) ? dataToVerify.absenTukangList.length : 0,
     },
     data: {
       profile: dataToVerify.profile,
       transactions: dataToVerify.transactions,
+      pajakRows: Array.isArray(dataToVerify.pajakRows) ? dataToVerify.pajakRows : undefined,
       bangunanList: Array.isArray(dataToVerify.bangunanList) ? dataToVerify.bangunanList : undefined,
       absenTukangList: Array.isArray(dataToVerify.absenTukangList) ? dataToVerify.absenTukangList : undefined,
       customBahanList: Array.isArray(dataToVerify.customBahanList) ? dataToVerify.customBahanList : undefined,

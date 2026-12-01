@@ -10,6 +10,7 @@ import {
   Hash,
   Eye,
   Sparkles,
+  RotateCcw,
 } from 'lucide-react';
 import { useLpjStore } from '../store/lpjStore';
 import { buildMonthlyDinasBooks } from '../utils/dinasBooksBuilder';
@@ -33,6 +34,8 @@ export const BkuGeneralView: React.FC = () => {
     openProfileModal,
     openSwapRenumberModal,
     openRapikanModal,
+    openRestoreModal,
+    undoSnapshots,
     toggleTampilkanTarikTunaiDiBku,
   } = useLpjStore();
 
@@ -177,6 +180,17 @@ export const BkuGeneralView: React.FC = () => {
           >
             <Sparkles className="w-4 h-4 text-slate-950" />
             <span>Rapikan Format Dinas</span>
+          </button>
+
+          <button
+            onClick={openRestoreModal}
+            className="flex items-center space-x-1.5 bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-black px-3.5 py-2 rounded-xl shadow-md transition active:scale-95 cursor-pointer"
+            title="Pulihkan perubahan terakhir jika hasil perubahan tidak sesuai keinginan"
+          >
+            <RotateCcw className="w-4 h-4 text-slate-950" />
+            <span>
+              Restore{undoSnapshots && undoSnapshots.length > 0 ? ` (${undoSnapshots.length})` : ''}
+            </span>
           </button>
 
           <button

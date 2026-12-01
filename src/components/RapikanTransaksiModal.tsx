@@ -11,11 +11,13 @@ import {
   ChevronRight,
   RotateCcw,
   AlertCircle,
+  History,
 } from 'lucide-react';
 import { useLpjStore } from '../store/lpjStore';
 import {
   buildBatchDinasCleanupProposals,
   buildProposalForLegacyTransaction,
+  LegacyNominalMode,
   LegacyTransactionCleanupProposal,
 } from '../utils/dinasTemplateUtils';
 import { formatRupiah } from '../utils/terbilang';
@@ -36,7 +38,10 @@ export const RapikanTransaksiModal: React.FC = () => {
     bangunanList,
     absenTukangList,
     customBahanList,
+    undoSnapshots,
     applyBatchDinasCleanup,
+    restoreSnapshot,
+    openRestoreModal,
     showToast,
   } = useLpjStore();
 
@@ -45,7 +50,10 @@ export const RapikanTransaksiModal: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [bulkToko, setBulkToko] = useState<string>('');
+  const [nominalMode, setNominalMode] = useState<LegacyNominalMode>('DPP_TAMBAH_PAJAK');
+  const [updatePengeluaranWithTax, setUpdatePengeluaranWithTax] = useState<boolean>(true);
   const [updateLinkedTaxRows, setUpdateLinkedTaxRows] = useState<boolean>(true);
+  const [confirmUndoId, setConfirmUndoId] = useState<string | null>(null);
 
   // Edits per txId: overridePenerima, overrideUraian, checked
   const [tokoOverrides, setTokoOverrides] = useState<Record<string, string>>({});
@@ -54,11 +62,11 @@ export const RapikanTransaksiModal: React.FC = () => {
 
   const txMap = useMemo(() => new Map(transactions.map((t) => [t.id, t])), [transactions]);
 
-  // Hitung proposal awal saat modal dibuka
+  // Hitung proposal awal saat modal dibuka atau mode hitung berubah
   const baseProposals = useMemo(() => {
     if (!isRapikanModalOpen) return [];
-    return buildBatchDinasCleanupProposals(transactions, pajakRows);
-  }, [isRapikanModalOpen, transactions, pajakRows]);
+    return buildBatchDinasCleanupProposals(transactions, pajakRows, nominalMode);
+  }, [isRapikanModalOpen, transactions, pajakRows, nominalMode]);
 
   // Reset state saat modal baru dibuka
   useEffect(() => {
@@ -69,10 +77,14 @@ export const RapikanTransaksiModal: React.FC = () => {
     setSelectedMonth('ALL');
     setBulkToko('');
     setCurrentPage(1);
+    setConfirmUndoId(null);
 
     const initialChecked = new Set<string>();
     baseProposals.forEach((p) => {
-      if (p.needsCleanup && p.proposedUraian.trim() !== p.oldUraian.trim()) {
+      if (
+        p.needsCleanup &&
+        (p.proposedUraian.trim() !== p.oldUraian.trim() || p.proposedNominal !== p.nominal)
+      ) {
         initialChecked.add(p.txId);
       }
     });
@@ -93,7 +105,7 @@ export const RapikanTransaksiModal: React.FC = () => {
       if (!tx) return base;
 
       const recomputed = hasTokoOverride
-        ? buildProposalForLegacyTransaction(tx, pajakRows, tokoOverrides[base.txId])
+        ? buildProposalForLegacyTransaction(tx, pajakRows, tokoOverrides[base.txId], nominalMode)
         : base;
 
       return {
@@ -101,7 +113,7 @@ export const RapikanTransaksiModal: React.FC = () => {
         proposedUraian: hasUraianOverride ? uraianOverrides[base.txId] : recomputed.proposedUraian,
       };
     });
-  }, [baseProposals, tokoOverrides, uraianOverrides, txMap, pajakRows]);
+  }, [baseProposals, tokoOverrides, uraianOverrides, txMap, pajakRows, nominalMode]);
 
   // Daftar bulan unik untuk dropdown filter
   const availableMonths = useMemo(() => {
@@ -167,7 +179,7 @@ export const RapikanTransaksiModal: React.FC = () => {
       }
 
       if (q) {
-        const hay = `${p.nomorBukti} ${p.tanggal} ${p.oldUraian} ${p.proposedUraian} ${p.proposedPenerima} ${p.subItemsSummary} ${p.nominal}`.toLowerCase();
+        const hay = `${p.nomorBukti} ${p.tanggal} ${p.oldUraian} ${p.proposedUraian} ${p.proposedPenerima} ${p.subItemsSummary} ${p.nominal} ${p.proposedNominal}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -188,19 +200,22 @@ export const RapikanTransaksiModal: React.FC = () => {
 
   // Hitung jumlah baris terpilih yang benar-benar mengalami perubahan
   const readyUpdates = useMemo(() => {
+    const applyNominal = nominalMode === 'DPP_TAMBAH_PAJAK' && updatePengeluaranWithTax;
     return liveProposals
       .filter((p) => selectedIds.has(p.txId))
       .filter(
         (p) =>
           p.proposedUraian.trim() !== p.oldUraian.trim() ||
-          p.proposedPenerima.trim() !== p.oldPenerima.trim()
+          p.proposedPenerima.trim() !== p.oldPenerima.trim() ||
+          (applyNominal && p.proposedNominal !== p.nominal)
       )
       .map((p) => ({
         id: p.txId,
         uraian: p.proposedUraian.trim() || p.oldUraian,
         penerima: p.proposedPenerima.trim(),
+        pengeluaran: applyNominal && p.proposedNominal !== p.nominal ? p.proposedNominal : undefined,
       }));
-  }, [liveProposals, selectedIds]);
+  }, [liveProposals, selectedIds, nominalMode, updatePengeluaranWithTax]);
 
   const handleTokoChange = (txId: string, val: string) => {
     setTokoOverrides((prev) => ({ ...prev, [txId]: val }));
@@ -303,6 +318,7 @@ export const RapikanTransaksiModal: React.FC = () => {
     const payload = createBackupPayload({
       profile,
       transactions,
+      pajakRows,
       bangunanList,
       absenTukangList,
       customBahanList,
@@ -315,25 +331,53 @@ export const RapikanTransaksiModal: React.FC = () => {
     });
   };
 
+  const handleRestoreLatestSnapshot = () => {
+    const latest = undoSnapshots[0];
+    if (!latest) {
+      closeRapikanModal();
+      openRestoreModal();
+      return;
+    }
+    if (confirmUndoId !== latest.id) {
+      setConfirmUndoId(latest.id);
+      return;
+    }
+    const ok = restoreSnapshot(latest.id);
+    setConfirmUndoId(null);
+    if (ok) {
+      showToast({
+        type: 'success',
+        title: 'Data Berhasil Di-Restore!',
+        message: `Pembukuan dikembalikan ke titik pulih: "${latest.label}".`,
+      });
+    }
+  };
+
   const handleApplyCleanup = () => {
     if (readyUpdates.length === 0) {
       showToast({
         type: 'info',
         title: 'Tidak Ada Perubahan',
-        message: 'Belum ada baris dengan perubahan uraian atau nama toko yang dicentang.',
+        message: 'Belum ada baris dengan perubahan uraian, nominal, atau nama toko yang dicentang.',
       });
       return;
     }
 
     applyBatchDinasCleanup(readyUpdates, { updateLinkedTaxRows });
+    const withNominalCount = readyUpdates.filter((u) => u.pengeluaran !== undefined).length;
     showToast({
       type: 'success',
       title: 'Transaksi Lama Berhasil Dirapikan',
-      message: `${readyUpdates.length} transaksi telah diperbarui ke Format Dinas 2026 tanpa mengubah nilai Rupiah & saldo BKU.`,
+      message:
+        withNominalCount > 0
+          ? `${readyUpdates.length} transaksi diperbarui (termasuk ${withNominalCount} nominal pengeluaran BKU = DPP + pajak terkait). Titik Restore otomatis tersimpan.`
+          : `${readyUpdates.length} transaksi telah diperbarui ke Format Dinas 2026. Titik Restore otomatis tersimpan.`,
     });
   };
 
   if (!isRapikanModalOpen) return null;
+
+  const latestSnap = undoSnapshots[0];
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4">
@@ -349,12 +393,43 @@ export const RapikanTransaksiModal: React.FC = () => {
                 Rapikan Transaksi Lama ke Format Dinas 2026
               </h2>
               <p className="text-xs text-purple-200 mt-0.5">
-                Susun ulang ratusan uraian transaksi lama &amp; lengkapi nama toko sekaligus dengan pratinjau. <strong>Nominal (Rp), Tanggal, &amp; Saldo BKU tidak akan berubah.</strong>
+                Nilai belanja lama dipertahankan sebagai <strong>DPP</strong>, lalu pajak (PPN 11% / PBJT 10%) otomatis ditambahkan ke nilai pengeluaran BKU. Titik <strong>Restore</strong> otomatis tersimpan sebelum diterapkan.
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {latestSnap && (
+              <button
+                type="button"
+                onClick={handleRestoreLatestSnapshot}
+                className={`inline-flex items-center gap-1.5 text-xs font-black px-3 py-2 rounded-xl shadow-sm transition cursor-pointer ${
+                  confirmUndoId === latestSnap.id
+                    ? 'bg-rose-500 hover:bg-rose-400 text-white animate-pulse'
+                    : 'bg-amber-400 hover:bg-amber-300 text-purple-950'
+                }`}
+                title={`Kembalikan ke kondisi sebelum: ${latestSnap.label}`}
+              >
+                <History className="w-4 h-4" />
+                <span>
+                  {confirmUndoId === latestSnap.id
+                    ? 'Klik Sekali Lagi untuk Restore!'
+                    : 'Restore Perubahan Terakhir'}
+                </span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                closeRapikanModal();
+                openRestoreModal();
+              }}
+              className="inline-flex items-center gap-1.5 bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-black px-3 py-2 rounded-xl shadow-sm transition cursor-pointer"
+              title="Buka menu Restore dari Riwayat Otomatis atau File Backup JSON"
+            >
+              <RotateCcw className="w-4 h-4" />
+              <span>Restore Backup</span>
+            </button>
             <button
               type="button"
               onClick={handleQuickBackup}
@@ -362,7 +437,7 @@ export const RapikanTransaksiModal: React.FC = () => {
               title="Simpan cadangan data saat ini ke file JSON sebelum menerapkan perubahan"
             >
               <Download className="w-4 h-4" />
-              <span>Unduh Backup JSON Dulu</span>
+              <span>Unduh Backup JSON</span>
             </button>
             <button
               type="button"
@@ -375,7 +450,7 @@ export const RapikanTransaksiModal: React.FC = () => {
           </div>
         </div>
 
-        {/* Summary Stats & Filters */}
+        {/* Summary Stats, Mode Hitung & Filters */}
         <div className="p-4 bg-slate-50 border-b border-slate-200 space-y-3 shrink-0">
           {/* Stat Cards */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
@@ -394,6 +469,43 @@ export const RapikanTransaksiModal: React.FC = () => {
             <div className="bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
               <div className="text-[11px] font-bold text-emerald-800 uppercase">Sudah Format Dinas</div>
               <div className="text-lg font-black text-emerald-900 font-mono">{stats.alreadyDinas}</div>
+            </div>
+          </div>
+
+          {/* Mode Hitung Belanja Lama */}
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-amber-50 border border-amber-300 rounded-xl px-3 py-2">
+            <div className="text-xs font-bold text-amber-950">
+              Posisi Nominal Belanja Lama Anda:
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setNominalMode('DPP_TAMBAH_PAJAK');
+                  setUpdatePengeluaranWithTax(true);
+                }}
+                className={`px-3 py-1 rounded-lg text-[11px] font-black border cursor-pointer transition ${
+                  nominalMode === 'DPP_TAMBAH_PAJAK'
+                    ? 'bg-purple-950 text-amber-300 border-purple-950 shadow-xs'
+                    : 'bg-white text-slate-700 border-slate-300 hover:bg-amber-100'
+                }`}
+              >
+                Nilai Lama = DPP (+ PPN 11% / PBJT 10% ke Pengeluaran BKU)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setNominalMode('BRUTO_SUDAH_TERMASUK');
+                  setUpdatePengeluaranWithTax(false);
+                }}
+                className={`px-3 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition ${
+                  nominalMode === 'BRUTO_SUDAH_TERMASUK'
+                    ? 'bg-purple-950 text-amber-300 border-purple-950 shadow-xs'
+                    : 'bg-white text-slate-700 border-slate-300 hover:bg-amber-100'
+                }`}
+              >
+                Nilai Lama = Total Bruto (Sudah Termasuk Pajak, DPP 100/111)
+              </button>
             </div>
           </div>
 
@@ -516,18 +628,23 @@ export const RapikanTransaksiModal: React.FC = () => {
                 <thead>
                   <tr className="bg-slate-100 text-slate-700 border-b border-slate-200 font-black uppercase text-[10.5px]">
                     <th className="p-2.5 w-10 text-center">Pilih</th>
-                    <th className="p-2.5 w-32">Bukti &amp; Nilai</th>
+                    <th className="p-2.5 w-44">Bukti &amp; Nilai</th>
                     <th className="p-2.5 min-w-[210px]">Uraian Lama &amp; Rincian</th>
-                    <th className="p-2.5 w-48">Nama Toko / Penerima</th>
-                    <th className="p-2.5 min-w-[290px]">Hasil Uraian Format Dinas (Bisa Diedit)</th>
+                    <th className="p-2.5 w-44">Nama Toko / Penerima</th>
+                    <th className="p-2.5 min-w-[280px]">Hasil Uraian Format Dinas (Bisa Diedit)</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
                   {pageItems.map((row) => {
                     const isChecked = selectedIds.has(row.txId);
+                    const applyNominal =
+                      nominalMode === 'DPP_TAMBAH_PAJAK' &&
+                      updatePengeluaranWithTax &&
+                      row.proposedNominal !== row.nominal;
                     const hasDiff =
                       row.proposedUraian.trim() !== row.oldUraian.trim() ||
-                      row.proposedPenerima.trim() !== row.oldPenerima.trim();
+                      row.proposedPenerima.trim() !== row.oldPenerima.trim() ||
+                      applyNominal;
 
                     return (
                       <tr
@@ -555,6 +672,22 @@ export const RapikanTransaksiModal: React.FC = () => {
                           <div className="font-mono font-black text-slate-900">
                             {formatRupiah(row.nominal)}
                           </div>
+                          {applyNominal && (
+                            <div className="bg-emerald-50 border border-emerald-300 rounded-lg px-2 py-1 space-y-0.5">
+                              <div className="text-[10.5px] font-black text-emerald-900 font-mono">
+                                → {formatRupiah(row.proposedNominal)}
+                              </div>
+                              <div className="text-[9.5px] font-semibold text-emerald-800 leading-tight">
+                                DPP {formatRupiah(row.proposedDpp)} + Pajak{' '}
+                                {formatRupiah(row.taxAddedToPengeluaran)}
+                              </div>
+                            </div>
+                          )}
+                          {row.isOldDppShrinkArtifact && (
+                            <span className="inline-block text-[9.5px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300">
+                              Pulihkan DPP 100/111
+                            </span>
+                          )}
                           <span className="inline-block text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-200 text-slate-700">
                             {row.metode}
                           </span>
@@ -669,21 +802,34 @@ export const RapikanTransaksiModal: React.FC = () => {
               </div>
             )}
 
-            <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={updateLinkedTaxRows}
-                onChange={(e) => setUpdateLinkedTaxRows(e.target.checked)}
-                className="w-4 h-4 accent-purple-900 rounded"
-              />
-              <span>Sekaligus rapikan nama barang &amp; toko di baris Buku Pajak terkait</span>
-            </label>
+            <div className="flex flex-col gap-1">
+              {nominalMode === 'DPP_TAMBAH_PAJAK' && (
+                <label className="flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={updatePengeluaranWithTax}
+                    onChange={(e) => setUpdatePengeluaranWithTax(e.target.checked)}
+                    className="w-4 h-4 accent-purple-900 rounded"
+                  />
+                  <span>Perbarui pengeluaran BKU menjadi DPP + PPN 11% / PBJT 10%</span>
+                </label>
+              )}
+              <label className="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={updateLinkedTaxRows}
+                  onChange={(e) => setUpdateLinkedTaxRows(e.target.checked)}
+                  className="w-4 h-4 accent-purple-900 rounded"
+                />
+                <span>Sekaligus rapikan uraian &amp; nominal pajak di baris Buku Pajak terkait</span>
+              </label>
+            </div>
           </div>
 
           <div className="flex items-center gap-2">
             <div className="hidden md:flex items-center gap-1 text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 rounded-lg">
               <ShieldCheck className="w-3.5 h-3.5" />
-              <span>Saldo BKU tetap sama</span>
+              <span>Auto-Snapshot Restore aktif</span>
             </div>
 
             <button
@@ -709,3 +855,4 @@ export const RapikanTransaksiModal: React.FC = () => {
     </div>
   );
 };
+

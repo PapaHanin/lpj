@@ -905,13 +905,19 @@ export type LegacyDinasCategory =
   | 'NOTA_KECIL'
   | 'BELANJA_UMUM';
 
+export type LegacyNominalMode = 'DPP_TAMBAH_PAJAK' | 'BRUTO_SUDAH_TERMASUK';
+
 export interface LegacyTransactionCleanupProposal {
   txId: string;
   tanggal: string;
   nomorBukti: string;
   metode: TransactionMetode;
   jenis: TransactionJenis;
-  nominal: number;
+  nominal: number; // nominal lama di BKU
+  proposedNominal: number; // nominal pengeluaran/penerimaan BKU baru (DPP + PPN/PBJT di mode DPP_TAMBAH_PAJAK)
+  proposedDpp: number; // nilai DPP yang tercantum di uraian
+  taxAddedToPengeluaran: number; // PPN 11% atau PBJT 10% yang ditambahkan ke pengeluaran BKU
+  isOldDppShrinkArtifact?: boolean; // true jika sempat terkena konversi 100/111 sebelumnya
   oldUraian: string;
   oldPenerima: string;
   subItemsSummary: string;
@@ -998,6 +1004,52 @@ function stripLegacyUraianWrapper(rawUraian: string, extractedToko: string): str
   return s;
 }
 
+function extractInlineDppNumber(uraian?: string): number | null {
+  if (!uraian) return null;
+  const m = uraian.match(/\(DPP\s+Rp\s*([\d.]+)/i);
+  if (!m) return null;
+  const num = parseInt(m[1].replace(/\./g, ''), 10);
+  return Number.isFinite(num) && num > 0 ? num : null;
+}
+
+/**
+ * Mendeteksi apakah transaksi lama pernah dirapikan dengan rumus lama (DPP = 100/111 atau 100/110 dari nominal),
+ * padahal nilai nominal belanja aslinya (atau rincian item nota) merupakan harga DPP.
+ */
+function isLegacyDppShrinkArtifact(tx: Transaction, nominal: number): boolean {
+  if (tx.templateKategori || nominal <= 0) return false;
+  const inlineDpp = extractInlineDppNumber(tx.uraian);
+  if (!inlineDpp || inlineDpp >= nominal) return false;
+
+  const uLower = (tx.uraian || '').toLowerCase();
+  const isPpn = uLower.includes('ppn');
+  const isPbjt = uLower.includes('pbjt');
+  if (!isPpn && !isPbjt) return false;
+
+  const divisor = isPbjt ? 110 : 111;
+  if (Math.round((nominal * 100) / divisor) !== inlineDpp) {
+    return false;
+  }
+
+  // Sinyal kuat 1: Total rincian nota (subItems) sama persis dengan nominal (bukan inlineDpp)
+  if (tx.subItems && tx.subItems.length > 0) {
+    const subSum = tx.subItems.reduce((acc, s) => acc + (s.subtotal || 0), 0);
+    if (subSum > 0 && Math.abs(subSum - nominal) <= 5 && inlineDpp < subSum - 10) {
+      return true;
+    }
+    if (subSum > 0 && Math.abs(subSum - inlineDpp) <= 5) {
+      return false; // Memang DPP-nya = subSum dan nominal sudah ditambah pajak
+    }
+  }
+
+  // Sinyal kuat 2: Nominal merupakan angka bulat ribuan, sedangkan inlineDpp hasil bagi 100/111 bukan kelipatan 100
+  if (nominal % 1000 === 0 && inlineDpp % 100 !== 0) {
+    return true;
+  }
+
+  return false;
+}
+
 function isAlreadyDinasFormat(tx: Transaction): boolean {
   const u = (tx.uraian || '').trim();
   if (!u) return false;
@@ -1023,7 +1075,8 @@ function isAlreadyDinasFormat(tx: Transaction): boolean {
 export function buildProposalForLegacyTransaction(
   tx: Transaction,
   pajakRows: PajakRowItem[],
-  overrideToko?: string
+  overrideToko?: string,
+  nominalMode: LegacyNominalMode = 'DPP_TAMBAH_PAJAK'
 ): LegacyTransactionCleanupProposal {
   const isTarik = isTarikTunaiOrSp2d(tx);
   const nominal =
@@ -1068,11 +1121,30 @@ export function buildProposalForLegacyTransaction(
   }
 
   const tokoSuffix = proposedPenerima ? ` - ${proposedPenerima}` : '';
-  const alreadyDinas = isAlreadyDinasFormat(tx);
+  const isOldDppShrinkArtifact =
+    nominalMode === 'DPP_TAMBAH_PAJAK' && isLegacyDppShrinkArtifact(tx, nominal);
+  const alreadyDinas = isAlreadyDinasFormat(tx) && !isOldDppShrinkArtifact;
+
+  // Cek apakah transaksi SUDAH dalam format DPP + Pajak yang benar (pengeluaran === dpp + pajak)
+  // agar saat dirapikan ulang tidak menambah pajak 2 kali lipat!
+  const existingInlineDpp = extractInlineDppNumber(tx.uraian);
+  const alreadyIncludesAddedPpn =
+    Boolean(existingInlineDpp) &&
+    !isOldDppShrinkArtifact &&
+    uLower.includes('ppn') &&
+    Math.abs((existingInlineDpp || 0) + Math.round((existingInlineDpp || 0) * 0.11) - nominal) <= 5;
+  const alreadyIncludesAddedPbjt =
+    Boolean(existingInlineDpp) &&
+    !isOldDppShrinkArtifact &&
+    uLower.includes('pbjt') &&
+    Math.abs((existingInlineDpp || 0) + Math.round((existingInlineDpp || 0) * 0.1) - nominal) <= 5;
 
   let detectedCategory: LegacyDinasCategory = 'BELANJA_UMUM';
   let categoryLabel = 'Belanja Umum';
   let proposedUraian = tx.uraian || '';
+  let proposedNominal = nominal;
+  let proposedDpp = nominal;
+  let taxAddedToPengeluaran = 0;
 
   if (isTarik) {
     detectedCategory = alreadyDinas ? 'SUDAH_DINAS' : 'TARIK_TUNAI';
@@ -1104,7 +1176,22 @@ export function buildProposalForLegacyTransaction(
   ) {
     detectedCategory = 'KONSUMSI_PBJT';
     categoryLabel = 'Konsumsi PBJT 10%';
-    const dpp = Math.round((nominal * 100) / 110);
+    let dpp = nominal;
+    if (alreadyIncludesAddedPbjt && existingInlineDpp) {
+      dpp = existingInlineDpp;
+      taxAddedToPengeluaran = 0;
+      proposedNominal = nominal;
+    } else if (nominalMode === 'DPP_TAMBAH_PAJAK') {
+      dpp = nominal;
+      const pbjt = Math.round(dpp * 0.1);
+      taxAddedToPengeluaran = pbjt;
+      proposedNominal = dpp + pbjt;
+    } else {
+      dpp = Math.round((nominal * 100) / 110);
+      taxAddedToPengeluaran = 0;
+      proposedNominal = nominal;
+    }
+    proposedDpp = dpp;
     const kegiatan =
       resolvedItemText.replace(/^konsumsi\s+/i, '').trim() || 'rapat kegiatan';
     proposedUraian = `Pembelian konsumsi ${kegiatan}${tokoSuffix} (DPP ${formatRpDot(dpp)} + PBJT 10%)`;
@@ -1151,19 +1238,45 @@ export function buildProposalForLegacyTransaction(
         (p.jenisPajak || '').toUpperCase().includes('PPN') ||
         (p.uraian || '').toLowerCase().includes('ppn')
     );
-    const hasOtherMaterialInSubItems =
-      hasSubItems &&
-      (tx.subItems || []).some((sub) => !isPasirOrBatuItem(sub.nama || ''));
+    let taxableSubSum = 0;
+    let hasOtherMaterialInSubItems = false;
+    if (hasSubItems && tx.subItems) {
+      tx.subItems.forEach((sub) => {
+        const isExempt = isPasirOrBatuItem(sub.nama || '') || /upah|tukang|ongkos/i.test(sub.nama || '');
+        if (!isExempt) {
+          hasOtherMaterialInSubItems = true;
+          taxableSubSum += sub.subtotal || 0;
+        }
+      });
+    }
     const looksLikeStore = /\b(?:tb|toko|cv|pt|ud|kios|depot)\b/i.test(proposedPenerima);
     const isPurePasirBatuNoPpn =
       !hasPpnTax &&
       !looksLikeStore &&
       (hasSubItems ? !hasOtherMaterialInSubItems : isPasirOrBatuItem(tx.uraian || ''));
 
-    if (nominal > 2_000_000 && !isPurePasirBatuNoPpn) {
+    const dppBaseCandidate =
+      hasSubItems && taxableSubSum > 0 && taxableSubSum < nominal ? taxableSubSum : nominal;
+
+    if (dppBaseCandidate > 2_000_000 && !isPurePasirBatuNoPpn) {
       detectedCategory = 'MATERIAL_PPN';
       categoryLabel = 'Material > 2Jt (DPP + PPN 11%)';
-      const dpp = Math.round((nominal * 100) / 111);
+      let dpp = dppBaseCandidate;
+      if (alreadyIncludesAddedPpn && existingInlineDpp) {
+        dpp = existingInlineDpp;
+        taxAddedToPengeluaran = 0;
+        proposedNominal = nominal;
+      } else if (nominalMode === 'DPP_TAMBAH_PAJAK') {
+        dpp = dppBaseCandidate;
+        const ppn = Math.round(dpp * 0.11);
+        taxAddedToPengeluaran = ppn;
+        proposedNominal = nominal + ppn;
+      } else {
+        dpp = Math.round((dppBaseCandidate * 100) / 111);
+        taxAddedToPengeluaran = 0;
+        proposedNominal = nominal;
+      }
+      proposedDpp = dpp;
       const itemMat = resolvedItemText || 'material bangunan';
       proposedUraian = `Pembelian ${itemMat}${tokoSuffix} (DPP ${formatRpDot(dpp)} + PPN 11%)`;
     } else {
@@ -1174,15 +1287,16 @@ export function buildProposalForLegacyTransaction(
     }
   }
 
-  // Jika sebelumnya sudah format Dinas DAN tidak ada perubahan signifikan dari rincian nota/toko baru
+  // Jika sebelumnya sudah format Dinas DAN tidak ada perubahan nominal maupun rincian nota/toko baru
   const hasNewRincianToUpgrade =
     hasSubItems && !uLower.includes(subItemsSummary.split(',')[0].split(' dan ')[0].trim().toLowerCase());
 
+  const hasNominalChange = proposedNominal !== nominal;
   let needsCleanup =
-    proposedUraian.trim() !== (tx.uraian || '').trim() &&
-    (!alreadyDinas || hasNewRincianToUpgrade || overrideToko !== undefined);
+    (proposedUraian.trim() !== (tx.uraian || '').trim() || hasNominalChange) &&
+    (!alreadyDinas || hasNewRincianToUpgrade || hasNominalChange || overrideToko !== undefined);
 
-  if (alreadyDinas && !hasNewRincianToUpgrade && overrideToko === undefined) {
+  if (alreadyDinas && !hasNewRincianToUpgrade && !hasNominalChange && overrideToko === undefined) {
     detectedCategory = 'SUDAH_DINAS';
     categoryLabel = 'Sudah Format Dinas';
     proposedUraian = tx.uraian;
@@ -1202,6 +1316,10 @@ export function buildProposalForLegacyTransaction(
     metode: tx.metode,
     jenis: tx.jenis,
     nominal,
+    proposedNominal,
+    proposedDpp,
+    taxAddedToPengeluaran,
+    isOldDppShrinkArtifact,
     oldUraian: tx.uraian || '',
     oldPenerima: tx.penerima || '',
     subItemsSummary,
@@ -1218,9 +1336,12 @@ export function buildProposalForLegacyTransaction(
 
 export function buildBatchDinasCleanupProposals(
   transactions: Transaction[],
-  pajakRows: PajakRowItem[]
+  pajakRows: PajakRowItem[],
+  nominalMode: LegacyNominalMode = 'DPP_TAMBAH_PAJAK'
 ): LegacyTransactionCleanupProposal[] {
-  return transactions.map((tx) => buildProposalForLegacyTransaction(tx, pajakRows));
+  return transactions.map((tx) =>
+    buildProposalForLegacyTransaction(tx, pajakRows, undefined, nominalMode)
+  );
 }
 
 /**

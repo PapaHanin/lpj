@@ -201,4 +201,14 @@ export interface AbsenMingguanTukang {
   namaPelaksana?: string;
 }
 
-
+export interface DataSnapshot {
+  id: string;
+  savedAt: string;
+  label: string;
+  profile: ProjectProfile;
+  transactions: Transaction[];
+  pajakRows: PajakRowItem[];
+  bangunanList: BangunanProyek[];
+  absenTukangList: AbsenMingguanTukang[];
+  customBahanList: CustomBahanItem[];
+}

@@ -723,8 +723,12 @@ export function detectTaxForTransaction(t: Transaction): DetectedTaxItem[] {
     taxableNominal = nominal;
   }
 
-  // Jika uraian sudah memuat DPP eksplisit dan seluruh item kena pajak, pakai DPP langsung tanpa hitung balik 100/111
-  if (explicitDpp && explicitDpp > 0 && allSubItemsTaxable) {
+  // Jika uraian sudah memuat DPP eksplisit dan seluruh item kena pajak (atau DPP cocok dengan total item kena pajak), pakai DPP langsung tanpa hitung balik 100/111
+  if (
+    explicitDpp &&
+    explicitDpp > 0 &&
+    (allSubItemsTaxable || Math.abs(explicitDpp - taxableNominal) <= 5)
+  ) {
     if (explicitDpp > 2_000_000) {
       const ppn = Math.round(explicitDpp * 0.11);
       const pph22 = Math.round(explicitDpp * 0.015);
@@ -790,12 +794,14 @@ export function generatePajakRowsFromTransactions(
   options?: {
     includeParentBelanjaRow?: boolean;
     includeInitialCashRow?: boolean;
+    defaultStatusSetor?: 'SUDAH' | 'BELUM';
   }
 ): PajakRowItem[] {
   const sorted = sortTransactionsChronologically(transactions);
   const rows: PajakRowItem[] = [];
   const includeParent = options?.includeParentBelanjaRow ?? true;
   const includeInitial = options?.includeInitialCashRow ?? false;
+  const defaultStatus = options?.defaultStatusSetor ?? 'SUDAH';
 
   // Hanya jika diinginkan: baris saldo awal pajak
   if (includeInitial) {
@@ -820,6 +826,7 @@ export function generatePajakRowsFromTransactions(
   );
 
   let bpnCounter = 1;
+  let bpdCounter = 1;
 
   expenseTxs.forEach((t) => {
     const taxItems = detectTaxForTransaction(t);
@@ -835,6 +842,7 @@ export function generatePajakRowsFromTransactions(
     const my = extractMonthAndYear(t.tanggal);
     const mIdx = BULAN_LIST.findIndex((m) => m.toLowerCase() === (my?.month || 'Agustus').toLowerCase());
     const padMonth = String(mIdx >= 0 ? mIdx + 1 : 8).padStart(2, '0');
+    const metodeSumber: 'BANK' | 'TUNAI' = t.metode === 'BANK' ? 'BANK' : 'TUNAI';
 
     // Baris Induk Belanja yang Dikenai Pajak
     if (includeParent) {
@@ -847,12 +855,16 @@ export function generatePajakRowsFromTransactions(
         pengeluaran: nominalBelanja,
         isTaxRow: false,
         linkedTxId: t.id,
+        metodeSumber,
       });
     }
 
     // Baris Pajak Diterima (Penerimaan) & Pajak Dibayarkan/Disetor (Pengeluaran)
     taxItems.forEach((tax, taxIdx) => {
-      const bpnNumber = `BPN-${padMonth}-${String(bpnCounter++).padStart(3, '0')}`;
+      const isDaerah = tax.jenisPajak.toLowerCase().includes('daerah');
+      const bpnNumber = isDaerah
+        ? `BPD-${padMonth}-${String(bpdCounter++).padStart(3, '0')}`
+        : `BPN-${padMonth}-${String(bpnCounter++).padStart(3, '0')}`;
 
       // 1. Diterima / Dipungut Pajak (No. Bukti = Kuitansi Belanja KW-...)
       rows.push({
@@ -864,21 +876,32 @@ export function generatePajakRowsFromTransactions(
         pengeluaran: 0,
         isTaxRow: true,
         jenisPajak: tax.jenisPajak,
+        jenisBuktiPajak: tax.jenisPajak === 'PPN' ? 'Faktur Pajak' : isDaerah ? 'Bukti Pungut' : 'Bukti Potong',
+        statusSetor: defaultStatus,
+        keteranganSetor: defaultStatus === 'BELUM' ? 'Belum setor' : undefined,
         linkedTxId: t.id,
+        metodeSumber,
       });
 
-      // 2. Dibayarkan / Disetorkan ke Kas Negara (No. Bukti = BPN-BB-NNN)
-      rows.push({
-        id: `pjk-tax-out-${t.id}-${taxIdx}`,
-        tanggal: tgl,
-        nomorBukti: bpnNumber,
-        uraian: `Disetor ${tax.label} ke Kas Negara via NTPN`,
-        penerimaan: 0,
-        pengeluaran: tax.nominal,
-        isTaxRow: true,
-        jenisPajak: tax.jenisPajak,
-        linkedTxId: t.id,
-      });
+      // 2. Dibayarkan / Disetorkan ke Kas Negara / Daerah (Hanya jika defaultStatus === 'SUDAH')
+      if (defaultStatus === 'SUDAH') {
+        rows.push({
+          id: `pjk-tax-out-${t.id}-${taxIdx}`,
+          tanggal: tgl,
+          nomorBukti: bpnNumber,
+          uraian: isDaerah
+            ? `Disetor ${tax.label} ke Kas Daerah via NTPD`
+            : `Disetor ${tax.label} ke Kas Negara via NTPN`,
+          penerimaan: 0,
+          pengeluaran: tax.nominal,
+          isTaxRow: true,
+          jenisPajak: tax.jenisPajak,
+          jenisBuktiPajak: isDaerah ? 'NTPD' : 'NTPN',
+          statusSetor: 'SUDAH',
+          linkedTxId: t.id,
+          metodeSumber,
+        });
+      }
     });
   });
 

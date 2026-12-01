@@ -29,10 +29,12 @@ export const SidebarNav: React.FC = () => {
     transactions,
     activeTab,
     selectedTransactionIdForKwitansi,
+    undoSnapshots,
     setActiveTab,
     openTransactionModal,
     openProfileModal,
     openBackupModal,
+    openRestoreModal,
     openRapikanModal,
     resetToInitialData,
   } = useLpjStore();
@@ -246,6 +248,25 @@ export const SidebarNav: React.FC = () => {
             >
               <HardDrive className="w-4 h-4 text-amber-400 shrink-0" />
               <span>Cadangkan & Pulihkan</span>
+            </button>
+
+            <button
+              onClick={() => {
+                openRestoreModal();
+                setMobileMenuOpen(false);
+              }}
+              className="w-full flex items-center justify-between px-3 py-1.5 rounded-lg text-xs font-semibold text-sky-300 hover:bg-sky-500/20 hover:text-sky-200 transition text-left cursor-pointer border border-sky-400/30 bg-sky-950/40"
+              title="Pulihkan perubahan terakhir atau unggah file backup JSON"
+            >
+              <div className="flex items-center space-x-2.5">
+                <RotateCcw className="w-4 h-4 text-sky-400 shrink-0" />
+                <span>Restore Data</span>
+              </div>
+              {undoSnapshots && undoSnapshots.length > 0 && (
+                <span className="text-[9px] font-black px-1.5 py-0.2 rounded bg-sky-400 text-slate-950">
+                  {undoSnapshots.length}
+                </span>
+              )}
             </button>
 
             <button
