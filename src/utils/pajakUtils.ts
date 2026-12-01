@@ -784,13 +784,15 @@ export function generatePajakRowsFromTransactions(
 export function filterOnlyTaxableRows(rows: PajakRowItem[]): PajakRowItem[] {
   if (!rows || rows.length === 0) return [];
 
-  // Kumpulkan semua linkedTxId yang memiliki baris pajak dengan penerimaan/pengeluaran > 0
+  // Kumpulkan semua linkedTxId yang memiliki baris pajak dengan penerimaan/pengeluaran > 0 atau isNihilTax
   const taxableTxIds = new Set<string>();
+  const taxPrefixRegex = /^(diterima|dibayarkan|dipungut|pungutan|potongan|disetor|setor|ppn|pph)/i;
   rows.forEach((r) => {
     const isTax =
       r.isTaxRow ||
-      /^(diterima|dibayarkan|dipungut|disetor|ppn|pph)/i.test(r.uraian.trim());
-    if (isTax && ((r.penerimaan || 0) > 0 || (r.pengeluaran || 0) > 0)) {
+      r.isNihilTax ||
+      taxPrefixRegex.test(r.uraian.trim());
+    if (isTax && (r.isNihilTax || (r.penerimaan || 0) > 0 || (r.pengeluaran || 0) > 0)) {
       if (r.linkedTxId) taxableTxIds.add(r.linkedTxId);
     }
   });
@@ -799,11 +801,12 @@ export function filterOnlyTaxableRows(rows: PajakRowItem[]): PajakRowItem[] {
   return rows.filter((r, idx) => {
     const isTax =
       r.isTaxRow ||
-      /^(diterima|dibayarkan|dipungut|disetor|ppn|pph)/i.test(r.uraian.trim());
+      r.isNihilTax ||
+      taxPrefixRegex.test(r.uraian.trim());
 
-    // Baris pajak asli selalu disertakan jika nominalnya > 0
+    // Baris pajak asli selalu disertakan jika nominalnya > 0 atau catatan nihil resmi (PPh 21 0%)
     if (isTax) {
-      return (r.penerimaan || 0) > 0 || (r.pengeluaran || 0) > 0;
+      return Boolean(r.isNihilTax) || (r.penerimaan || 0) > 0 || (r.pengeluaran || 0) > 0;
     }
 
     // Jika baris saldo awal di baris pertama
@@ -1069,7 +1072,8 @@ export function groupPajakRowsByMonthlyBooks(
       const isTax =
         row.isTaxRow !== undefined
           ? row.isTaxRow
-          : /^(diterima|dibayarkan|dipungut|disetor|ppn|pph)/i.test(row.uraian.trim());
+          : Boolean(row.isNihilTax) ||
+            /^(diterima|dibayarkan|dipungut|pungutan|potongan|disetor|setor|ppn|pph)/i.test(row.uraian.trim());
 
       if (isTax) {
         runningSaldoAcrossMonths += (row.penerimaan || 0) - (row.pengeluaran || 0);

@@ -67,7 +67,7 @@ export const SidebarNav: React.FC = () => {
             <FileSpreadsheet className="w-4 h-4" />
           </div>
           <div>
-            <h1 className="font-extrabold text-sm text-amber-300 leading-tight">Ah Beres</h1>
+            <h1 className="font-extrabold text-sm text-amber-300 leading-tight">LPJ REVITALISASI</h1>
             <p className="text-[10px] text-purple-200 truncate max-w-[170px]">{profile.namaSekolah}</p>
           </div>
         </div>
@@ -114,8 +114,8 @@ export const SidebarNav: React.FC = () => {
               </div>
               <div>
                 <div className="flex items-center gap-1.5">
-                  <span className="font-black text-lg tracking-wide text-white">Ah Beres</span>
-                  <span className="bg-amber-400 text-purple-950 text-[10px] font-black px-1.5 py-0.2 rounded-full uppercase">
+                  <span className="font-black text-[15px] leading-tight tracking-tight text-white">LPJ REVITALISASI</span>
+                  <span className="bg-amber-400 text-purple-950 text-[9px] font-black px-1.5 py-0.2 rounded-full uppercase shrink-0">
                     DAK
                   </span>
                 </div>

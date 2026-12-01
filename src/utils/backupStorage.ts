@@ -32,7 +32,7 @@ export const createBackupPayload = (state: {
   return {
     app: 'ah-beres-lpj',
     version: 2,
-    appName: 'Ah Beres - LPJ DAK Fisik',
+    appName: 'LPJ REVITALISASI - LPJ DAK Fisik',
     exportedAt: new Date().toISOString(),
     metadata: {
       namaSekolah: state.profile.namaSekolah || 'Sekolah',
@@ -98,7 +98,7 @@ export const validateBackupPayload = (
   const payload: BackupDataPayload = {
     app: raw.app || 'ah-beres-lpj',
     version: raw.version || 2,
-    appName: raw.appName || 'Ah Beres - LPJ DAK Fisik',
+    appName: raw.appName || 'LPJ REVITALISASI - LPJ DAK Fisik',
     exportedAt: raw.exportedAt || new Date().toISOString(),
     metadata: {
       namaSekolah: dataToVerify.profile.namaSekolah || 'Sekolah',

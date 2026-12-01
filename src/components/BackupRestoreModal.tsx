@@ -581,7 +581,7 @@ export const BackupRestoreModal: React.FC = () => {
         <div className="p-4 sm:p-5 bg-slate-100 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0 rounded-b-3xl">
           <div className="text-xs text-slate-500 flex items-center gap-1.5">
             <ShieldCheck className="w-4 h-4 text-emerald-600" />
-            <span>Format berkas cadangan kompatibel dengan semua versi Ah Beres.</span>
+            <span>Format berkas cadangan kompatibel dengan semua versi LPJ REVITALISASI.</span>
           </div>
           <button
             onClick={closeBackupModal}

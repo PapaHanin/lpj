@@ -136,6 +136,49 @@ export function formatToIndonesianDate(input: string | Date): string {
 }
 
 /**
+ * Format any date string into Dinas standard "dd/mm/yy" (e.g. "06/07/26")
+ */
+export function formatToShortSlashDate(input: string | Date): string {
+  const full = formatToSlashDate(input);
+  const match = full.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (match) {
+    return `${match[1]}/${match[2]}/${match[3].slice(-2)}`;
+  }
+  return full;
+}
+
+/**
+ * Format a date string (e.g. "31/07/2026") into "Jumat, tanggal 31 Juli 2026"
+ */
+export function formatClosingDayAndDate(input: string): {
+  hari: string;
+  tanggalPanjang: string;
+  kalimatLengkap: string;
+} {
+  const iso = indonesianDateToIso(input);
+  if (iso) {
+    const [yStr, mStr, dStr] = iso.split('-');
+    const y = parseInt(yStr, 10);
+    const m = parseInt(mStr, 10) - 1;
+    const d = parseInt(dStr, 10);
+    const dt = new Date(y, m, d);
+    const hari = HARI_LIST[dt.getDay()] || 'Jumat';
+    const bulan = BULAN_LIST[m] || 'Juli';
+    const tanggalPanjang = `${d} ${bulan} ${y}`;
+    return {
+      hari,
+      tanggalPanjang,
+      kalimatLengkap: `${hari}, tanggal ${tanggalPanjang}`,
+    };
+  }
+  return {
+    hari: 'Senin',
+    tanggalPanjang: input,
+    kalimatLengkap: input,
+  };
+}
+
+/**
  * Convert date string ("11/08/2026", "16 Agustus 2026", or "2026-08-16") to ISO "2026-08-16"
  */
 export function indonesianDateToIso(str: string): string {

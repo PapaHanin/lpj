@@ -12,7 +12,12 @@ import {
   Info,
 } from 'lucide-react';
 import { useLpjStore } from '../store/lpjStore';
-import { SubItem, TransactionJenis, TransactionMetode } from '../types';
+import {
+  DinasTemplateKategori,
+  SubItem,
+  TransactionJenis,
+  TransactionMetode,
+} from '../types';
 import { formatRupiah, terbilangRupiah } from '../utils/terbilang';
 import { getJenisBiaya, isTarikTunaiOrSp2d } from '../utils/calculations';
 import {
@@ -23,17 +28,28 @@ import {
 } from '../utils/dateUtils';
 import { extractTransactionHistory } from '../utils/transactionHistory';
 import { suggestBkuForDate, getHarmonizedDateForBku, parseBkuNumber } from '../utils/bkuUtils';
+import {
+  DINAS_TEMPLATES,
+  buildDinasTemplateOutput,
+  buildManualDinasUraianFromRincian,
+  formatSubItemsForDinasUraian,
+  getNextDinasBuktiNumber,
+  DinasBuktiPrefix,
+} from '../utils/dinasTemplateUtils';
 
 export const TransactionModal: React.FC = () => {
   const {
     isTransactionModalOpen,
     closeTransactionModal,
     addTransaction,
+    addTransactionWithTaxes,
     updateTransaction,
     transactionToEdit,
     modalPreset,
     transactions,
+    pajakRows,
     profile,
+    showToast,
   } = useLpjStore();
 
   const [tanggal, setTanggal] = useState('');
@@ -51,6 +67,28 @@ export const TransactionModal: React.FC = () => {
   const [autoFillNotice, setAutoFillNotice] = useState<string | null>(null);
   const [shiftSubsequentBku, setShiftSubsequentBku] = useState(false);
   const [bkuSuggestionNotice, setBkuSuggestionNotice] = useState<string | null>(null);
+  const [autoUraianFromRincian, setAutoUraianFromRincian] = useState<boolean>(true);
+
+  // State Template Cepat Format Dinas 2026 (Anti Capek Ketik Uraian)
+  const [templateKategori, setTemplateKategori] = useState<DinasTemplateKategori>('manual');
+  const [tplBarang, setTplBarang] = useState('');
+  const [tplToko, setTplToko] = useState('');
+  const [tplTahap, setTplTahap] = useState('Tahap I');
+  const [tplPersenTahap, setTplPersenTahap] = useState('70%');
+  const [tplPaguTotal, setTplPaguTotal] = useState<number>(0);
+  const [tplPunyaSka, setTplPunyaSka] = useState<boolean>(true);
+  const [tplJabatan, setTplJabatan] = useState<string>('tukang');
+  const [tplPeriodeUpah, setTplPeriodeUpah] = useState<string>('');
+  const [tplJumlahHari, setTplJumlahHari] = useState<number>(1);
+  const [tplUpahPerHari, setTplUpahPerHari] = useState<number>(150000);
+  const [tplPotongPph21Upah, setTplPotongPph21Upah] = useState<boolean>(false);
+  const [tplCatatNihilPajak, setTplCatatNihilPajak] = useState<boolean>(false);
+  const [tplKenakanPajak, setTplKenakanPajak] = useState<boolean>(true);
+  const [tplStatusSetor, setTplStatusSetor] = useState<'SUDAH' | 'BELUM'>('SUDAH');
+  const [tplTanggalSetor, setTplTanggalSetor] = useState<string>('');
+  const [tplNomorFaktur, setTplNomorFaktur] = useState<string>('');
+  const [tplNomorNtpn1, setTplNomorNtpn1] = useState<string>('');
+  const [tplNomorNtpn2, setTplNomorNtpn2] = useState<string>('');
 
   // Recommend Kwitansi number based on transaction date
   const handleRecommendKwFromDate = () => {
@@ -180,6 +218,8 @@ export const TransactionModal: React.FC = () => {
       setManualNominal(nominalVal);
       setShiftSubsequentBku(false);
       setBkuSuggestionNotice(null);
+      setTemplateKategori('manual');
+      setAutoUraianFromRincian(false);
     } else {
       // Default new transaction: tanggal otomatis mengikuti tanggal bulan berjalan, nomor bukti KW-xxx berjalan
       const { slashDate, isoDate: defaultIso } = getDefaultDateForRunningMonth();
@@ -199,6 +239,45 @@ export const TransactionModal: React.FC = () => {
       setAutoFillNotice(null);
       setShiftSubsequentBku(false);
       setBkuSuggestionNotice(null);
+      setAutoUraianFromRincian(!modalPreset?.uraian);
+
+      // Reset Template Cepat Format Dinas
+      const initialTpl: DinasTemplateKategori =
+        modalPreset?.metode === 'TARIK_TUNAI'
+          ? 'tarik_tunai'
+          : modalPreset?.metode === 'BANK' && modalPreset?.jenis === 'PENERIMAAN'
+          ? 'dana_bantuan'
+          : 'manual';
+      setTemplateKategori(initialTpl);
+      if (initialTpl === 'tarik_tunai') {
+        setNomorBukti(
+          modalPreset?.nomorBukti ||
+            getNextDinasBuktiNumber('CEK', defaultDateStr, transactions, pajakRows)
+        );
+      } else if (initialTpl === 'dana_bantuan') {
+        setNomorBukti(
+          modalPreset?.nomorBukti ||
+            getNextDinasBuktiNumber('TF', defaultDateStr, transactions, pajakRows)
+        );
+      }
+      setTplBarang('');
+      setTplToko('');
+      setTplTahap('Tahap I');
+      setTplPersenTahap('70%');
+      setTplPaguTotal(0);
+      setTplPunyaSka(true);
+      setTplJabatan('tukang');
+      setTplPeriodeUpah('');
+      setTplJumlahHari(1);
+      setTplUpahPerHari(150000);
+      setTplPotongPph21Upah(false);
+      setTplCatatNihilPajak(false);
+      setTplKenakanPajak(true);
+      setTplStatusSetor('SUDAH');
+      setTplTanggalSetor(defaultDateStr);
+      setTplNomorFaktur('');
+      setTplNomorNtpn1('');
+      setTplNomorNtpn2('');
 
       const wantsSub = Boolean(modalPreset?.withSubItems);
       setHasSubItems(wantsSub);
@@ -219,9 +298,72 @@ export const TransactionModal: React.FC = () => {
     }
   }, [transactionToEdit, isTransactionModalOpen, modalPreset]);
 
-  // Otomatis sinkronisasi nomor KW dengan tanggal & aktifkan auto-geser bila tanggal yang dipilih disisipkan di antara kuitansi yang sudah ada
+  // Handler pindah Template Cepat Format Dinas
+  const handleSelectDinasTemplate = (kat: DinasTemplateKategori) => {
+    setTemplateKategori(kat);
+    const tplDef = DINAS_TEMPLATES.find((t) => t.id === kat);
+    if (!tplDef) return;
+    if (kat === 'manual') {
+      if (!penerima && tplToko) {
+        setPenerima(tplToko);
+      }
+      return;
+    }
+
+    if (!tplToko && penerima) {
+      setTplToko(penerima);
+    }
+    setMetode(tplDef.defaultMetode);
+    setJenis(tplDef.defaultJenis);
+    if (tplDef.prefix) {
+      const nextNo = getNextDinasBuktiNumber(
+        tplDef.prefix as DinasBuktiPrefix,
+        tanggal,
+        transactions,
+        pajakRows
+      );
+      setNomorBukti(nextNo);
+    }
+    if (kat === 'upah_harian') {
+      setTplJumlahHari(1);
+      setTplUpahPerHari(120000);
+      setTplJabatan('pekerja harian');
+      setHasSubItems(false);
+    } else if (kat === 'upah_tukang_periode') {
+      setTplJumlahHari(10);
+      setTplUpahPerHari(150000);
+      setTplJabatan('tukang');
+      setTplPotongPph21Upah(true);
+      setHasSubItems(false);
+    } else if (kat === 'tarik_tunai' || kat === 'dana_bantuan') {
+      setHasSubItems(false);
+    }
+    if (!tplTanggalSetor) {
+      setTplTanggalSetor(tanggal);
+    }
+  };
+
+  // Otomatis sinkronisasi nomor bukti dengan tanggal (menghormati prefix Format Dinas saat template aktif)
   const syncKwWithDate = (dateStr: string) => {
-    if (!dateStr || transactionToEdit || metode === 'TARIK_TUNAI') return;
+    if (!dateStr || transactionToEdit) return;
+    if (templateKategori !== 'manual') {
+      const tplDef = DINAS_TEMPLATES.find((t) => t.id === templateKategori);
+      if (tplDef?.prefix) {
+        setNomorBukti(
+          getNextDinasBuktiNumber(
+            tplDef.prefix as DinasBuktiPrefix,
+            dateStr,
+            transactions,
+            pajakRows
+          )
+        );
+      }
+      setTplTanggalSetor(dateStr);
+      setShiftSubsequentBku(false);
+      setBkuSuggestionNotice(null);
+      return;
+    }
+    if (metode === 'TARIK_TUNAI') return;
     const sugg = suggestBkuForDate(transactions, dateStr);
     setNomorBukti(sugg.suggestedNo);
     if (sugg.conflictsWithExisting) {
@@ -256,8 +398,15 @@ export const TransactionModal: React.FC = () => {
   };
 
   // Handle Uraian input change and autocomplete matching from previous transactions
-  const handleUraianChange = (val: string) => {
+  const handleUraianChange = (val: string, isAutoGenerated = false) => {
     setUraian(val);
+    if (!isAutoGenerated) {
+      if (!val.trim()) {
+        setAutoUraianFromRincian(true);
+      } else {
+        setAutoUraianFromRincian(false);
+      }
+    }
 
     const trimmed = val.trim().toLowerCase();
     if (!trimmed) {
@@ -315,6 +464,42 @@ export const TransactionModal: React.FC = () => {
   // Sub-items calculation
   const subItemsTotal = subItems.reduce((acc, item) => acc + (item.subtotal || 0), 0);
   const totalNominal = hasSubItems ? subItemsTotal : manualNominal;
+  const subItemsSummaryText = useMemo(
+    () => (hasSubItems ? formatSubItemsForDinasUraian(subItems) : ''),
+    [hasSubItems, subItems]
+  );
+
+  // Otomatis susun uraian Format Dinas dari Rincian Nota (Opsi B) + Nama Toko di Mode Manual / BKU Tunai
+  useEffect(() => {
+    if (
+      templateKategori === 'manual' &&
+      autoUraianFromRincian &&
+      jenis === 'PENGELUARAN' &&
+      metode !== 'TARIK_TUNAI' &&
+      hasSubItems &&
+      subItemsSummaryText
+    ) {
+      const nextUraian = buildManualDinasUraianFromRincian({
+        subItems,
+        penerima,
+        nominal: totalNominal,
+        jenis,
+      });
+      if (nextUraian) {
+        setUraian(nextUraian);
+      }
+    }
+  }, [
+    templateKategori,
+    autoUraianFromRincian,
+    jenis,
+    metode,
+    hasSubItems,
+    subItems,
+    subItemsSummaryText,
+    penerima,
+    totalNominal,
+  ]);
 
   const handleAddSubItem = () => {
     const newItem: SubItem = {
@@ -389,16 +574,151 @@ export const TransactionModal: React.FC = () => {
     }
   };
 
+  // Preview Live Output Template Dinas
+  const isUsingDinasTemplate = !transactionToEdit && templateKategori !== 'manual';
+
+  const dinasTemplatePreview = useMemo(() => {
+    if (!isUsingDinasTemplate) return null;
+    const isUpahTemplate =
+      templateKategori === 'upah_harian' || templateKategori === 'upah_tukang_periode';
+    const computedNominal = isUpahTemplate
+      ? Math.max(1, tplJumlahHari || 1) * (tplUpahPerHari || 0)
+      : totalNominal;
+
+    return buildDinasTemplateOutput(
+      {
+        kategori: templateKategori,
+        tanggal: tanggal || '01/07/2026',
+        nomorBukti,
+        metode,
+        barangAtauKegiatan: tplBarang,
+        namaTokoAtauPenerima: tplToko || penerima,
+        nominalTotal: computedNominal,
+        subItems: hasSubItems ? subItems : undefined,
+        tahapBantuan: tplTahap,
+        persenTahap: tplPersenTahap,
+        paguTotal: tplPaguTotal,
+        punyaSka: tplPunyaSka,
+        jabatanPekerja: tplJabatan,
+        periodeUpah: tplPeriodeUpah,
+        jumlahHari: tplJumlahHari,
+        upahPerHari: tplUpahPerHari,
+        potongPph21Upah: tplPotongPph21Upah,
+        catatNihilDiBukuPajak: tplCatatNihilPajak,
+        kenakanPajak: tplKenakanPajak,
+        statusSetor: tplStatusSetor,
+        tanggalSetor: tplTanggalSetor || tanggal,
+        nomorFakturPajak: tplNomorFaktur,
+        nomorNtpn1: tplNomorNtpn1,
+        nomorNtpn2: tplNomorNtpn2,
+      },
+      transactions,
+      pajakRows
+    );
+  }, [
+    isUsingDinasTemplate,
+    templateKategori,
+    tanggal,
+    nomorBukti,
+    metode,
+    tplBarang,
+    tplToko,
+    penerima,
+    totalNominal,
+    hasSubItems,
+    subItems,
+    tplTahap,
+    tplPersenTahap,
+    tplPaguTotal,
+    tplPunyaSka,
+    tplJabatan,
+    tplPeriodeUpah,
+    tplJumlahHari,
+    tplUpahPerHari,
+    tplPotongPph21Upah,
+    tplCatatNihilPajak,
+    tplKenakanPajak,
+    tplStatusSetor,
+    tplTanggalSetor,
+    tplNomorFaktur,
+    tplNomorNtpn1,
+    tplNomorNtpn2,
+    transactions,
+    pajakRows,
+  ]);
+
+  const effectiveTotalNominal = isUsingDinasTemplate
+    ? Math.max(
+        dinasTemplatePreview?.penerimaan || 0,
+        dinasTemplatePreview?.pengeluaran || 0
+      )
+    : totalNominal;
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
 
+    // Jalur 1: Template Cepat Format Dinas 2026 (Otomatis rangkai uraian + pajak!)
+    if (isUsingDinasTemplate && dinasTemplatePreview) {
+      const nom = Math.max(
+        dinasTemplatePreview.penerimaan,
+        dinasTemplatePreview.pengeluaran
+      );
+      if (nom <= 0) {
+        showToast({
+          type: 'warning',
+          title: 'Nominal Belum Diisi',
+          message: 'Mohon isi nominal transaksi / upah lebih dari Rp 0.',
+        });
+        return;
+      }
+
+      const payload = {
+        tanggal,
+        uraian: dinasTemplatePreview.uraian,
+        nomorBukti: dinasTemplatePreview.nomorBukti,
+        metode: dinasTemplatePreview.metode,
+        jenis: dinasTemplatePreview.jenis,
+        jenisBiaya: dinasTemplatePreview.jenisBiaya,
+        penerimaan: dinasTemplatePreview.penerimaan,
+        pengeluaran: dinasTemplatePreview.pengeluaran,
+        penerima: dinasTemplatePreview.penerima,
+        keterangan,
+        templateKategori,
+        subItems: hasSubItems ? subItems : undefined,
+      };
+
+      addTransactionWithTaxes(payload, dinasTemplatePreview.taxRows, {
+        shiftSubsequentBku,
+      });
+
+      const taxCount = dinasTemplatePreview.taxRows.length;
+      showToast({
+        type: 'success',
+        title: 'Transaksi Format Dinas Tersimpan',
+        message:
+          taxCount > 0
+            ? `${dinasTemplatePreview.nomorBukti} + ${taxCount} baris pajak otomatis tercatat di BKU Umum, Buku ${dinasTemplatePreview.metode === 'BANK' ? 'Bank' : 'Kas Tunai'}, dan Buku Pembantu Pajak.`
+            : `${dinasTemplatePreview.nomorBukti} berhasil ditambahkan dengan uraian resmi Format Dinas.`,
+      });
+      return;
+    }
+
+    // Jalur 2: Mode Manual / Edit Transaksi Lama
     if (!uraian.trim()) {
-      alert('Mohon isi uraian transaksi.');
+      showToast({
+        type: 'warning',
+        title: 'Uraian Masih Kosong',
+        message: 'Mohon isi uraian transaksi terlebih dahulu.',
+      });
       return;
     }
 
     if (totalNominal <= 0) {
-      alert('Nominal transaksi harus lebih dari 0.');
+      showToast({
+        type: 'warning',
+        title: 'Nominal Belum Diisi',
+        message: 'Nominal transaksi harus lebih dari Rp 0.',
+      });
       return;
     }
 
@@ -483,8 +803,506 @@ export const TransactionModal: React.FC = () => {
 
         {/* Form Body */}
         <form onSubmit={handleSubmit} className="p-5 sm:p-7 space-y-6 bg-white text-slate-950">
+          {/* TEMPLATE CEPAT FORMAT DINAS 2026 (ANTI CAPEK KETIK URAIAN PANJANG) */}
+          {!transactionToEdit && (
+            <div className="bg-gradient-to-br from-amber-50 via-yellow-50/70 to-emerald-50/50 border-2 border-amber-400 rounded-2xl p-4 space-y-3 shadow-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <div className="p-1.5 bg-amber-400 text-purple-950 rounded-xl shadow-xs">
+                    <Sparkles className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 className="text-xs sm:text-sm font-black text-purple-950">
+                      Template Cepat Format Dinas 2026 (Anti Capek Ketik Uraian)
+                    </h3>
+                    <p className="text-[11px] text-slate-700 font-medium">
+                      Pilih jenis belanja → cukup isi nama barang, toko &amp; nominal → kalimat panjang, kode bukti, DPP, dan baris pajaknya otomatis dirangkai!
+                    </p>
+                  </div>
+                </div>
+                {templateKategori !== 'manual' && (
+                  <button
+                    type="button"
+                    onClick={() => setTemplateKategori('manual')}
+                    className="text-[11px] font-bold text-purple-900 hover:text-purple-950 bg-white border border-purple-300 px-2.5 py-1 rounded-lg cursor-pointer"
+                  >
+                    Kembali ke Mode Manual
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                {DINAS_TEMPLATES.map((tpl) => {
+                  const active = templateKategori === tpl.id;
+                  return (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      onClick={() => handleSelectDinasTemplate(tpl.id)}
+                      className={`p-2 rounded-xl border text-left transition cursor-pointer ${
+                        active
+                          ? 'bg-purple-950 text-white border-purple-950 shadow-md ring-2 ring-amber-400'
+                          : 'bg-white text-slate-800 border-amber-300/80 hover:bg-amber-100/70'
+                      }`}
+                    >
+                      <div className="text-[11px] font-black leading-tight">
+                        {tpl.shortLabel}
+                      </div>
+                      <div
+                        className={`text-[9.5px] font-bold mt-0.5 truncate ${
+                          active ? 'text-amber-300' : 'text-purple-800'
+                        }`}
+                      >
+                        {tpl.badge}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Input Singkat Khusus Template Dinas */}
+              {isUsingDinasTemplate && (
+                <div className="bg-white rounded-xl border-2 border-purple-200 p-3.5 space-y-3">
+                  {/* Pilihan Sumber Dana (Bank vs Kas Tunai) */}
+                  {templateKategori !== 'tarik_tunai' && templateKategori !== 'dana_bantuan' && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                      <span className="text-[11px] font-black text-purple-950 uppercase">
+                        Sumber Pembayaran (Otomatis masuk Buku Bank / Kas Tunai + Pajaknya):
+                      </span>
+                      <div className="flex gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setMetode('BANK')}
+                          className={`px-3 py-1 rounded-lg text-xs font-black border cursor-pointer transition ${
+                            metode === 'BANK'
+                              ? 'bg-purple-950 text-amber-300 border-purple-950'
+                              : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100'
+                          }`}
+                        >
+                          Transfer Bank
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setMetode('TUNAI')}
+                          className={`px-3 py-1 rounded-lg text-xs font-black border cursor-pointer transition ${
+                            metode === 'TUNAI'
+                              ? 'bg-amber-400 text-purple-950 border-amber-500'
+                              : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100'
+                          }`}
+                        >
+                          Kas Tunai
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Field singkat sesuai kategori */}
+                  {templateKategori === 'dana_bantuan' && (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                          Tahap Pencairan
+                        </label>
+                        <input
+                          type="text"
+                          value={tplTahap}
+                          onChange={(e) => setTplTahap(e.target.value)}
+                          placeholder="Tahap I"
+                          className="w-full text-xs font-bold border-2 border-purple-200 rounded-xl px-3 py-2"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                          Persentase (opsional)
+                        </label>
+                        <input
+                          type="text"
+                          value={tplPersenTahap}
+                          onChange={(e) => setTplPersenTahap(e.target.value)}
+                          placeholder="70%"
+                          className="w-full text-xs font-bold border-2 border-purple-200 rounded-xl px-3 py-2"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                          Total Pagu Bantuan (Rp)
+                        </label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={tplPaguTotal || ''}
+                          onChange={(e) => setTplPaguTotal(parseInt(e.target.value, 10) || 0)}
+                          placeholder="600000000"
+                          className="w-full text-xs font-mono font-bold border-2 border-purple-200 rounded-xl px-3 py-2"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {(templateKategori === 'belanja_material_pajak' ||
+                    templateKategori === 'konsumsi_rapat' ||
+                    templateKategori === 'jasa_perencana' ||
+                    templateKategori === 'belanja_siplah' ||
+                    templateKategori === 'nota_kecil') && (
+                    <div className="space-y-2.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <div className="flex items-center justify-between gap-1 mb-1">
+                            <label className="block text-[11px] font-bold text-slate-700">
+                              {templateKategori === 'konsumsi_rapat'
+                                ? 'Nama Kegiatan Rapat (singkat)'
+                                : templateKategori === 'jasa_perencana'
+                                ? 'Jenis Jasa (singkat)'
+                                : templateKategori === 'nota_kecil'
+                                ? 'Judul Belanja / Kelompok (opsional)'
+                                : 'Judul Belanja / Kelompok (opsional)'}
+                            </label>
+                            {subItemsSummaryText && (
+                              <span className="text-[10px] font-black text-emerald-800 bg-emerald-100 border border-emerald-300 px-1.5 py-0.5 rounded">
+                                ✓ Rincian Nota Aktif
+                              </span>
+                            )}
+                          </div>
+                          <input
+                            type="text"
+                            value={tplBarang}
+                            onChange={(e) => setTplBarang(e.target.value)}
+                            placeholder={
+                              subItemsSummaryText
+                                ? `Otomatis: ${subItemsSummaryText} (isi hanya jika mau judul kelompok, misal: alat kerja)`
+                                : templateKategori === 'konsumsi_rapat'
+                                ? 'rapat sosialisasi dan pembentukan P2SP'
+                                : templateKategori === 'jasa_perencana'
+                                ? 'jasa perencana konstruksi'
+                                : templateKategori === 'belanja_siplah'
+                                ? 'ATK'
+                                : templateKategori === 'nota_kecil'
+                                ? 'Penjilidan dokumen / atau isi di Rincian Nota'
+                                : 'Isi singkat atau pakai Rincian Barang Nota di bawah'
+                            }
+                            className="w-full text-xs font-bold border-2 border-purple-200 rounded-xl px-3 py-2 focus:border-amber-500"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                            {templateKategori === 'konsumsi_rapat'
+                              ? 'Nama RM / Katering'
+                              : templateKategori === 'jasa_perencana'
+                              ? 'Nama Konsultan / Penerima'
+                              : 'Nama Toko / Penyedia / Penerima'}
+                          </label>
+                          <input
+                            type="text"
+                            list="historical-penerima-list"
+                            value={tplToko}
+                            onChange={(e) => {
+                              setTplToko(e.target.value);
+                              setPenerima(e.target.value);
+                            }}
+                            placeholder={
+                              templateKategori === 'konsumsi_rapat'
+                                ? 'RM Sederhana'
+                                : templateKategori === 'jasa_perencana'
+                                ? 'Ir. Budi Santoso'
+                                : 'TB Maju Jaya'
+                            }
+                            className="w-full text-xs font-bold border-2 border-purple-200 rounded-xl px-3 py-2 focus:border-amber-500"
+                          />
+                        </div>
+                      </div>
+
+                      {!hasSubItems &&
+                        templateKategori !== 'jasa_perencana' && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 bg-amber-50/90 border border-amber-300 rounded-xl px-3 py-2 text-[11px]">
+                            <span className="font-semibold text-purple-950">
+                              Belanja banyak item di nota? Input lewat <strong>Rincian Barang</strong> agar semua nama barang &amp; toko otomatis masuk uraian sekaligus Daftar Bahan.
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setHasSubItems(true);
+                                if (subItems.length === 0) {
+                                  handleAddSubItem();
+                                }
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-purple-950 text-amber-300 font-black hover:bg-purple-900 cursor-pointer shrink-0"
+                            >
+                              + Pakai Rincian Nota
+                            </button>
+                          </div>
+                        )}
+                    </div>
+                  )}
+
+                  {templateKategori === 'jasa_perencana' && (
+                    <div className="flex flex-wrap items-center gap-3 text-xs bg-purple-50 p-2.5 rounded-xl border border-purple-200">
+                      <span className="font-bold text-purple-950">Tarif PPh 4 ayat (2):</span>
+                      <label className="flex items-center gap-1.5 cursor-pointer font-bold">
+                        <input
+                          type="radio"
+                          checked={tplPunyaSka}
+                          onChange={() => setTplPunyaSka(true)}
+                          className="accent-purple-900"
+                        />
+                        <span>Memiliki SKA (3,5%)</span>
+                      </label>
+                      <label className="flex items-center gap-1.5 cursor-pointer font-bold">
+                        <input
+                          type="radio"
+                          checked={!tplPunyaSka}
+                          onChange={() => setTplPunyaSka(false)}
+                          className="accent-purple-900"
+                        />
+                        <span>Non-SKA (4%)</span>
+                      </label>
+                    </div>
+                  )}
+
+                  {(templateKategori === 'upah_harian' ||
+                    templateKategori === 'upah_tukang_periode') && (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                            Nama Tukang / Pekerja
+                          </label>
+                          <input
+                            type="text"
+                            value={tplToko}
+                            onChange={(e) => setTplToko(e.target.value)}
+                            placeholder={templateKategori === 'upah_harian' ? 'Darto' : 'Slamet'}
+                            className="w-full text-xs font-bold border-2 border-purple-200 rounded-xl px-3 py-2"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                            Jumlah Hari Kerja
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            value={tplJumlahHari}
+                            onChange={(e) =>
+                              setTplJumlahHari(Math.max(1, parseInt(e.target.value, 10) || 1))
+                            }
+                            className="w-full text-xs font-mono font-bold border-2 border-purple-200 rounded-xl px-3 py-2"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                            Upah per Hari (Rp)
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={tplUpahPerHari || ''}
+                            onChange={(e) =>
+                              setTplUpahPerHari(parseInt(e.target.value, 10) || 0)
+                            }
+                            className="w-full text-xs font-mono font-bold border-2 border-purple-200 rounded-xl px-3 py-2"
+                          />
+                        </div>
+                      </div>
+
+                      {templateKategori === 'upah_tukang_periode' && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                              Jabatan
+                            </label>
+                            <select
+                              value={tplJabatan}
+                              onChange={(e) => setTplJabatan(e.target.value)}
+                              className="w-full text-xs font-bold border-2 border-purple-200 rounded-xl px-3 py-2 bg-white"
+                            >
+                              <option value="tukang">tukang</option>
+                              <option value="kepala tukang">kepala tukang</option>
+                              <option value="pekerja">pekerja</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                              Periode Upah
+                            </label>
+                            <input
+                              type="text"
+                              value={tplPeriodeUpah}
+                              onChange={(e) => setTplPeriodeUpah(e.target.value)}
+                              placeholder="periode 20-31 Juli 2026"
+                              className="w-full text-xs font-bold border-2 border-purple-200 rounded-xl px-3 py-2"
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {templateKategori === 'upah_tukang_periode' ? (
+                        <label className="flex items-center gap-2 text-xs font-bold text-purple-950 bg-purple-50 p-2.5 rounded-xl border border-purple-200 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={tplPotongPph21Upah}
+                            onChange={(e) => setTplPotongPph21Upah(e.target.checked)}
+                            className="w-4 h-4 accent-purple-900"
+                          />
+                          <span>
+                            Kenakan Potongan PPh 21 (5% x 50% = 2,5% — dibayar sekaligus untuk beberapa hari)
+                          </span>
+                        </label>
+                      ) : (
+                        <label className="flex items-center gap-2 text-xs font-bold text-purple-950 bg-purple-50 p-2.5 rounded-xl border border-purple-200 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={tplCatatNihilPajak}
+                            onChange={(e) => setTplCatatNihilPajak(e.target.checked)}
+                            className="w-4 h-4 accent-purple-900"
+                          />
+                          <span>
+                            Catat bukti potong Nihil (0%) di Buku Pembantu Pajak (sesuai format Dinas)
+                          </span>
+                        </label>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Opsi Status Setor Pajak untuk template yang memungut/memotong pajak */}
+                  {((templateKategori === 'belanja_material_pajak' && totalNominal > 2000000) ||
+                    templateKategori === 'konsumsi_rapat' ||
+                    templateKategori === 'jasa_perencana' ||
+                    (templateKategori === 'upah_tukang_periode' && tplPotongPph21Upah)) && (
+                    <div className="bg-emerald-50/80 border border-emerald-300 rounded-xl p-3 space-y-2.5 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-black text-emerald-950">
+                          Status Penyetoran Pajak ke Kas Negara / Daerah:
+                        </span>
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setTplStatusSetor('SUDAH')}
+                            className={`px-3 py-1 rounded-lg text-[11px] font-black border cursor-pointer ${
+                              tplStatusSetor === 'SUDAH'
+                                ? 'bg-emerald-700 text-white border-emerald-800'
+                                : 'bg-white text-slate-700 border-slate-300'
+                            }`}
+                          >
+                            Sudah Disetor (Buat BPN/BPD)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setTplStatusSetor('BELUM')}
+                            className={`px-3 py-1 rounded-lg text-[11px] font-black border cursor-pointer ${
+                              tplStatusSetor === 'BELUM'
+                                ? 'bg-amber-500 text-purple-950 border-amber-600'
+                                : 'bg-white text-slate-700 border-slate-300'
+                            }`}
+                          >
+                            Belum Setor (Masuk Saldo Pajak)
+                          </button>
+                        </div>
+                      </div>
+
+                      {tplStatusSetor === 'SUDAH' && (
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                          <div>
+                            <label className="block text-[10.5px] font-bold text-slate-700 mb-0.5">
+                              Tanggal Setor (DD/MM/YYYY)
+                            </label>
+                            <input
+                              type="text"
+                              value={tplTanggalSetor}
+                              onChange={(e) => setTplTanggalSetor(e.target.value)}
+                              placeholder={tanggal}
+                              className="w-full text-xs font-mono font-bold border border-emerald-300 rounded-lg px-2.5 py-1.5 bg-white"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10.5px] font-bold text-slate-700 mb-0.5">
+                              {templateKategori === 'konsumsi_rapat'
+                                ? 'No. NTPD (opsional)'
+                                : templateKategori === 'belanja_material_pajak'
+                                ? 'No. NTPN PPN (opsional)'
+                                : 'No. NTPN (opsional)'}
+                            </label>
+                            <input
+                              type="text"
+                              value={tplNomorNtpn1}
+                              onChange={(e) => setTplNomorNtpn1(e.target.value)}
+                              placeholder="Misal: A6C8BBC2A299E490"
+                              className="w-full text-xs font-mono font-bold border border-emerald-300 rounded-lg px-2.5 py-1.5 bg-white"
+                            />
+                          </div>
+                          {templateKategori === 'belanja_material_pajak' && (
+                            <div>
+                              <label className="block text-[10.5px] font-bold text-slate-700 mb-0.5">
+                                No. NTPN PPh 22 (opsional)
+                              </label>
+                              <input
+                                type="text"
+                                value={tplNomorNtpn2}
+                                onChange={(e) => setTplNomorNtpn2(e.target.value)}
+                                placeholder="Misal: BBED2CF3DFC8DF07"
+                                className="w-full text-xs font-mono font-bold border border-emerald-300 rounded-lg px-2.5 py-1.5 bg-white"
+                              />
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* LIVE PREVIEW HASIL OTOMATIS FORMAT DINAS */}
+                  {dinasTemplatePreview && (
+                    <div className="bg-[#1b052b] text-white rounded-xl p-3.5 border border-amber-400/70 space-y-2 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10.5px] font-black uppercase tracking-wider text-amber-300">
+                          Pratinjau Otomatis (Masuk ke BKU Umum, Buku{' '}
+                          {dinasTemplatePreview.metode === 'BANK'
+                            ? 'Bank'
+                            : dinasTemplatePreview.metode === 'TARIK_TUNAI'
+                            ? 'Bank & Tunai'
+                            : 'Kas Tunai'}
+                          {dinasTemplatePreview.taxRows.length > 0 ? ' & Pajak' : ''})
+                        </span>
+                        <span className="font-mono text-[11px] font-black bg-amber-400 text-purple-950 px-2 py-0.5 rounded">
+                          {dinasTemplatePreview.nomorBukti}
+                        </span>
+                      </div>
+                      <p className="font-bold text-white leading-snug">
+                        1. {dinasTemplatePreview.uraian} —{' '}
+                        <span className="text-amber-300 font-mono">
+                          {formatRupiah(effectiveTotalNominal)}
+                        </span>
+                      </p>
+                      {dinasTemplatePreview.taxRows.length > 0 && (
+                        <div className="space-y-1 pl-3 border-l-2 border-amber-400/60 text-[11px] text-purple-100">
+                          {dinasTemplatePreview.taxRows.map((tr, i) => (
+                            <div key={i} className="flex items-start justify-between gap-2">
+                              <span>
+                                {i + 2}. [{tr.nomorBukti}] {tr.uraian}
+                                {tr.statusSetor === 'BELUM' && (
+                                  <span className="ml-1.5 bg-amber-400/20 text-amber-300 px-1.5 py-0.2 rounded text-[10px] font-bold">
+                                    Belum setor
+                                  </span>
+                                )}
+                              </span>
+                              <span className="font-mono font-bold text-emerald-300 shrink-0">
+                                {tr.penerimaan > 0
+                                  ? `+${formatRupiah(tr.penerimaan)}`
+                                  : tr.pengeluaran > 0
+                                  ? `-${formatRupiah(tr.pengeluaran)}`
+                                  : 'Rp 0 (Nihil)'}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Banner Sinkronisasi Otomatis Kas Tunai ke Kas Umum */}
-          {metode === 'TUNAI' && jenis === 'PENGELUARAN' && (
+          {!isUsingDinasTemplate && metode === 'TUNAI' && jenis === 'PENGELUARAN' && (
             <div className="bg-emerald-50 border-2 border-emerald-400/80 rounded-2xl p-4 flex items-start gap-3 shadow-xs">
               <div className="p-2 bg-emerald-600 text-white rounded-xl font-bold shrink-0 mt-0.5 shadow-xs">
                 <Check className="w-4 h-4 text-white" />
@@ -507,7 +1325,8 @@ export const TransactionModal: React.FC = () => {
             </div>
           )}
 
-          {/* Baris 1: Metode & Jenis */}
+          {/* Baris 1: Metode & Jenis (hanya tampil di Mode Manual / Edit) */}
+          {!isUsingDinasTemplate && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-purple-950/5 p-4 rounded-2xl border border-purple-200">
             <div>
               <label className="block text-xs font-black text-purple-950 uppercase tracking-wide mb-2">
@@ -595,6 +1414,7 @@ export const TransactionModal: React.FC = () => {
               )}
             </div>
           </div>
+          )}
 
           {/* Baris 2: Tanggal & No Bukti */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -775,28 +1595,101 @@ export const TransactionModal: React.FC = () => {
             </div>
           </div>
 
-          {/* Baris 3: Uraian Transaksi */}
+          {/* Baris 3: Uraian Transaksi (Hanya di Mode Manual / Edit) */}
+          {!isUsingDinasTemplate && (
+          <>
           <div>
-            <div className="flex items-center justify-between mb-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
               <label className="block text-xs font-black text-purple-950 uppercase tracking-wide">
                 Uraian Transaksi
               </label>
-              {history.uniqueUraian.length > 0 && (
-                <span className="text-[11px] font-bold text-amber-600 flex items-center gap-1">
-                  <Sparkles className="w-3 h-3" />
-                  Auto-fill dari riwayat aktif ({history.uniqueUraian.length} tersimpan)
-                </span>
-              )}
+              <div className="flex items-center gap-2 flex-wrap">
+                {jenis === 'PENGELUARAN' && hasSubItems && subItemsSummaryText && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = buildManualDinasUraianFromRincian({
+                        subItems,
+                        penerima,
+                        nominal: totalNominal,
+                        jenis,
+                      });
+                      if (next) {
+                        setUraian(next);
+                        setAutoUraianFromRincian(true);
+                      }
+                    }}
+                    className={`text-[11px] font-black px-2.5 py-0.5 rounded-lg border transition cursor-pointer flex items-center gap-1 ${
+                      autoUraianFromRincian
+                        ? 'bg-emerald-100 text-emerald-900 border-emerald-400'
+                        : 'bg-amber-300 text-purple-950 border-amber-500 hover:bg-amber-400'
+                    }`}
+                  >
+                    <Sparkles className="w-3 h-3" />
+                    <span>
+                      {autoUraianFromRincian
+                        ? '✓ Otomatis dari Rincian & Toko'
+                        : 'Susun Uraian Format Dinas (Rincian + Toko)'}
+                    </span>
+                  </button>
+                )}
+                {history.uniqueUraian.length > 0 && (
+                  <span className="text-[11px] font-bold text-amber-600 flex items-center gap-1">
+                    <Sparkles className="w-3 h-3" />
+                    Auto-fill riwayat ({history.uniqueUraian.length})
+                  </span>
+                )}
+              </div>
             </div>
             <input
               type="text"
               list="historical-uraian-list"
               value={uraian}
               onChange={(e) => handleUraianChange(e.target.value)}
-              placeholder="Contoh: Belanja Material Pasir & Kayu / Bayar Upah Tukang Tahap 1"
+              placeholder={
+                hasSubItems
+                  ? 'Otomatis terisi saat Anda mengisi Rincian Barang & Toko di bawah...'
+                  : 'Contoh: Belanja Material Pasir & Kayu / Bayar Upah Tukang Tahap 1'
+              }
               className="w-full text-sm font-bold text-slate-950 bg-white border-2 border-purple-900/40 rounded-xl px-3.5 py-2.5 focus:border-amber-500 focus:ring-2 focus:ring-amber-400 focus:outline-hidden placeholder:text-slate-400"
               required
             />
+
+            {/* Saran 1-Klik ke Template Dinas jika sudah isi Rincian Nota di Mode Manual */}
+            {!transactionToEdit &&
+              jenis === 'PENGELUARAN' &&
+              hasSubItems &&
+              subItemsSummaryText &&
+              totalNominal > 0 && (
+                <div className="mt-2 p-2.5 rounded-xl bg-amber-50 border border-amber-300 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <span className="font-semibold text-purple-950">
+                    {totalNominal > 2000000
+                      ? 'Total nota di atas Rp2.000.000 — ingin sekalian hitung otomatis DPP, PPN 11% & PPh 22 format Dinas?'
+                      : 'Total nota di bawah Rp2.000.000 — ingin pakai nomor bukti Nota Kecil (NT) format Dinas?'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetTpl =
+                        totalNominal > 2000000 ? 'belanja_material_pajak' : 'nota_kecil';
+                      setTemplateKategori(targetTpl);
+                      if (penerima) setTplToko(penerima);
+                      const nextNo = getNextDinasBuktiNumber(
+                        targetTpl === 'nota_kecil' ? 'NT' : 'KW',
+                        tanggal,
+                        transactions,
+                        pajakRows
+                      );
+                      setNomorBukti(nextNo);
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-purple-950 text-amber-300 font-black hover:bg-purple-900 cursor-pointer shrink-0"
+                  >
+                    {totalNominal > 2000000
+                      ? 'Aktifkan Material > 2Jt + Pajak Otomatis'
+                      : 'Aktifkan Format Nota Kecil (NT)'}
+                  </button>
+                </div>
+              )}
 
             {/* Pilihan Jenis Biaya untuk Kolom 8 BKU */}
             {jenis === 'PENGELUARAN' && (
@@ -927,8 +1820,12 @@ export const TransactionModal: React.FC = () => {
               </div>
             )}
           </div>
+          </>
+          )}
 
-          {/* Pilihan Format Belanja: Format Nota (Rincian) vs Nominal Langsung */}
+          {/* Pilihan Format Belanja: Format Nota (Rincian) vs Nominal Langsung (Sembunyikan untuk Upah Harian/Periode yang sudah dihitung Hari x Upah) */}
+          {(!isUsingDinasTemplate ||
+            (templateKategori !== 'upah_harian' && templateKategori !== 'upah_tukang_periode')) && (
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="block text-xs font-black text-purple-950 uppercase tracking-wide">
@@ -1140,17 +2037,18 @@ export const TransactionModal: React.FC = () => {
               </div>
             )}
           </div>
+          )}
 
           {/* Terbilang Live Preview Card (Purple + Yellow) */}
           <div className="bg-gradient-to-r from-[#1c052c] to-[#28073e] p-4 sm:p-5 rounded-2xl border-2 border-amber-400 shadow-md text-white">
             <div className="flex flex-wrap items-center justify-between text-xs text-amber-300 font-bold mb-1.5 gap-2">
               <span className="uppercase tracking-wider">Jumlah Uang Terbilang (Otomatis & Akurat):</span>
               <span className="font-mono font-black text-amber-400 text-sm sm:text-base bg-purple-950/80 px-2.5 py-1 rounded-lg border border-amber-400/40">
-                {formatRupiah(totalNominal)}
+                {formatRupiah(effectiveTotalNominal)}
               </span>
             </div>
             <p className="text-xs sm:text-sm italic text-white font-semibold leading-relaxed">
-              "{terbilangRupiah(totalNominal)}"
+              "{terbilangRupiah(effectiveTotalNominal)}"
             </p>
           </div>
 

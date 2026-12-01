@@ -10,11 +10,23 @@ export interface SubItem {
 export type TransactionMetode = 'TUNAI' | 'BANK' | 'TARIK_TUNAI';
 export type TransactionJenis = 'PENERIMAAN' | 'PENGELUARAN';
 
+export type DinasTemplateKategori =
+  | 'manual'
+  | 'dana_bantuan'
+  | 'tarik_tunai'
+  | 'belanja_material_pajak'
+  | 'konsumsi_rapat'
+  | 'jasa_perencana'
+  | 'belanja_siplah'
+  | 'nota_kecil'
+  | 'upah_harian'
+  | 'upah_tukang_periode';
+
 export interface Transaction {
   id: string;
-  tanggal: string; // e.g. "2026-08-16" or "16 Agustus 2026"
+  tanggal: string; // e.g. "2026-08-16" or "16/08/2026"
   uraian: string;
-  nomorBukti: string; // e.g. "BKU 01", "201", etc.
+  nomorBukti: string; // e.g. "KW-07-001", "TF-07-001", "CEK-07-001", "SPL-07-001", "NT-07-001"
   metode: TransactionMetode;
   jenis: TransactionJenis;
   penerimaan: number;
@@ -23,6 +35,7 @@ export interface Transaction {
   jenisBiaya?: string; // e.g. "Bahan", "Upah", "Alat", "Operasional"
   subItems?: SubItem[];
   keterangan?: string;
+  templateKategori?: DinasTemplateKategori;
   createdAt?: string;
 }
 
@@ -64,28 +77,46 @@ export type SubTabDaftarBarang = 'bahan' | 'tukang';
 
 export type JenisPajak =
   | 'PPN'
+  | 'PPH 22'
   | 'PPh 22'
   | 'PPN + PPh 22'
   | 'PPN + PPh 4%'
   | 'PPN + PPh 23'
   | 'PPN + PPh 21'
+  | 'PPH 21'
   | 'PPh 21'
+  | 'PPH 23'
   | 'PPh 23'
+  | 'PPH 4'
   | 'PPh 4%'
   | 'PPh Pasal 4(2)'
   | 'Pajak Daerah'
   | 'Custom'
   | string;
 
+export type JenisBuktiPajak =
+  | 'Bukti Pungut'
+  | 'Bukti Potong'
+  | 'Faktur Pajak'
+  | 'NTPN'
+  | 'NTPD'
+  | string;
+
 export interface PajakRowItem {
   id: string;
-  tanggal: string; // e.g. "01/08/2026"
-  nomorBukti: string; // e.g. "BKU 01", "KW-001", "SP2D-001"
+  tanggal: string; // e.g. "08/07/2026"
+  nomorBukti: string; // No. Bukti Transaksi e.g. "KW-07-001", "BPN-07-001", "BPD-07-001"
   uraian: string;
   penerimaan: number;
   pengeluaran: number;
   isTaxRow?: boolean;
   jenisPajak?: JenisPajak;
+  jenisBuktiPajak?: JenisBuktiPajak; // e.g. "Bukti Pungut", "Faktur Pajak", "Bukti Potong", "NTPN", "NTPD"
+  nomorBuktiPajak?: string; // e.g. "PBJT-2607-0001", "040026000000700001", "3A37DFE702393E0F"
+  statusSetor?: 'SUDAH' | 'BELUM';
+  keteranganSetor?: string; // e.g. "Belum setor", "Meskipun nihil, tetap harus dicatat"
+  metodeSumber?: 'BANK' | 'TUNAI'; // Sumber kas agar masuk ke Buku Bank atau Kas Tunai yang tepat
+  isNihilTax?: boolean; // True jika pajak 0% (misal upah harian <= 450rb) yang tetap dicatat di Buku Pajak
   linkedTxId?: string;
 }
 

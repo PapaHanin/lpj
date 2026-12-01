@@ -1,13 +1,8 @@
 import * as XLSX from 'xlsx';
 import { ProjectProfile, Transaction } from '../types';
-import { groupTransactionsByMonthlyBooks, isTarikTunaiOrSp2d } from './calculations';
 import { formatRupiahBulat, terbilangRupiah } from './terbilang';
-import {
-  formatToSlashDate,
-  indonesianDateToIso,
-  getFirstDateForMonth,
-} from './dateUtils';
-import { groupPajakRowsByMonthlyBooks } from './pajakUtils';
+import { formatToSlashDate } from './dateUtils';
+import { buildMonthlyDinasBooks } from './dinasBooksBuilder';
 import { useLpjStore } from '../store/lpjStore';
 import {
   extractDaftarBahan,
@@ -22,12 +17,6 @@ import {
   getKodeMtp,
 } from './bahanTukangUtils';
 
-function extractBuktiNum(noBukti: string | undefined | null): number {
-  if (!noBukti) return 999999;
-  const match = noBukti.match(/\d+/);
-  return match ? parseInt(match[0], 10) : 999999;
-}
-
 export function exportLpjToExcel(
   profile: ProjectProfile,
   transactions: Transaction[],
@@ -38,42 +27,34 @@ export function exportLpjToExcel(
     store.showToast({
       type: 'info',
       title: 'Memproses Ekspor Excel',
-      message: 'Sedang menyusun lembar kerja LPJ DAK per bulan lengkap dengan tutup buku & tanda tangan...',
+      message:
+        'Sedang menyusun lembar kerja LPJ Format Dinas 2026 (BKU Umum, Kas Tunai, Bank, Pajak 10 Kolom)...',
     });
 
     const wb = XLSX.utils.book_new();
-    const monthlyGroups = groupTransactionsByMonthlyBooks(transactions, profile);
+    const dinasBooks = buildMonthlyDinasBooks(transactions, store.pajakRows || [], profile);
+    const tempat = profile.tempatPelunasan || profile.kabupaten || '____';
 
     // ==========================================
-    // SHEET 1: BK UMUM (Format Resmi 7 Kolom: No, Tanggal, Uraian, No. Bukti, Penerimaan, Pengeluaran, Saldo)
+    // SHEET 1: BK UMUM (Format Dinas 2026: 7 Kolom + Tutup Buku + Rekap Pajak + 3 TTD)
     // ==========================================
     const sheet1Rows: (string | number)[][] = [];
-    const monthlyPajakGroups = groupPajakRowsByMonthlyBooks(store.pajakRows || [], transactions, profile, true);
 
-    let runningCumulativeSaldoExcel = 0;
-
-    monthlyGroups.forEach((group, gIdx) => {
-      const isFirstMonth = gIdx === 0;
-      const prevMonthSaldo = runningCumulativeSaldoExcel;
-
+    dinasBooks.forEach((group, gIdx) => {
       if (gIdx > 0) {
         sheet1Rows.push(['']);
         sheet1Rows.push(['']);
-        sheet1Rows.push(['-------------------------------------------------------------------------------------------------------------']);
+        sheet1Rows.push([
+          '-------------------------------------------------------------------------------------------------------------',
+        ]);
         sheet1Rows.push(['']);
       }
 
       sheet1Rows.push(['BUKU KAS UMUM']);
-      sheet1Rows.push([profile.judulPekerjaan]);
-      sheet1Rows.push([`Bulan : ${group.label}`]);
-      sheet1Rows.push(['']);
-      sheet1Rows.push(['NAMA SEKOLAH', `: ${profile.namaSekolah}`]);
-      sheet1Rows.push(['ALAMAT', `: ${profile.alamat}`]);
-      sheet1Rows.push(['KECAMATAN', `: ${profile.kecamatan}`]);
-      sheet1Rows.push(['KABUPATEN', `: ${profile.kabupaten}`]);
+      sheet1Rows.push([`Bulan ${group.label}`]);
+      sheet1Rows.push([profile.namaSekolah]);
       sheet1Rows.push(['']);
 
-      // Header 7 Kolom Resmi Sesuai Screenshot
       sheet1Rows.push([
         'No',
         'Tanggal',
@@ -84,285 +65,105 @@ export function exportLpjToExcel(
         'Saldo (Rp)',
       ]);
 
-      // Siapkan baris transaksi terpadu (Bank, Tunai, dan Pajak)
-      interface ExcelBkuRow {
-        sortDate: string;
-        tanggal: string;
-        uraian: string;
-        nomorBukti: string;
-        penerimaan: number;
-        pengeluaran: number;
-        isInitial?: boolean;
-        isTax?: boolean;
-      }
-
-      const rowsForMonth: ExcelBkuRow[] = [];
-
-      // 1. Sisa saldo bulan lalu
-      if (!isFirstMonth) {
-        const prevGroupName = monthlyGroups[gIdx - 1]?.monthName || '';
-        const firstDateStr = getFirstDateForMonth(group.monthName, group.year);
-        rowsForMonth.push({
-          sortDate: indonesianDateToIso(firstDateStr) || `${group.year}-01-01`,
-          tanggal: formatToSlashDate(firstDateStr),
-          uraian: `Sisa Saldo Bulan ${prevGroupName}`,
-          nomorBukti: '-',
-          penerimaan: prevMonthSaldo,
-          pengeluaran: 0,
-          isInitial: true,
-        });
-      }
-
-      // 2. Transaksi Operasional
-      const showTarikTunai = Boolean(profile.tampilkanTarikTunaiDiBku);
-      const posisiTarikTunai = profile.posisiTarikTunaiDiBku || 'penerimaan';
-
-      // 2. Kumpulkan Baris Pajak Bulan Ini
-      const matchingPajak = monthlyPajakGroups.find((pg) => pg.monthKey === group.monthKey);
-      const taxRowsThisMonth = (matchingPajak?.rows || []).filter(
-        (pRow) => pRow.isTax && !pRow.isInitialRow
-      );
-      const usedTaxRowIds = new Set<string>();
-
-      // 3. Urutkan Transaksi Utama Bulan Ini secara Kronologis & Nomor Bukti (KW-006, KW-007, KW-008)
-      const sortedTransactions = [...group.transactions].sort((a, b) => {
-        const dateA = indonesianDateToIso(a.tanggal) || '9999-99-99';
-        const dateB = indonesianDateToIso(b.tanggal) || '9999-99-99';
-        if (dateA !== dateB) return dateA.localeCompare(dateB);
-
-        const isFundingA = a.metode === 'BANK' && (a.jenis === 'PENERIMAAN' || a.penerimaan > 0);
-        const isFundingB = b.metode === 'BANK' && (b.jenis === 'PENERIMAAN' || b.penerimaan > 0);
-        if (isFundingA && !isFundingB) return -1;
-        if (!isFundingA && isFundingB) return 1;
-
-        const isTarikA = isTarikTunaiOrSp2d(a);
-        const isTarikB = isTarikTunaiOrSp2d(b);
-        if (isTarikA && !isTarikB) return -1;
-        if (!isTarikA && isTarikB) return 1;
-
-        const numA = extractBuktiNum(a.nomorBukti);
-        const numB = extractBuktiNum(b.nomorBukti);
-        if (numA !== numB) return numA - numB;
-
-        return a.id.localeCompare(b.id);
-      });
-
-      // 4. Susun Baris BKU: Setiap belanja KW langsung diikuti pajak miliknya masing-masing
-      sortedTransactions.forEach((t) => {
-        const isSp2d = isTarikTunaiOrSp2d(t);
-        const tDate = formatToSlashDate(t.tanggal);
-        const sortDate = indonesianDateToIso(t.tanggal) || '9999-99-99';
-
-        if (isSp2d) {
-          const nominal = t.penerimaan > 0 ? t.penerimaan : t.pengeluaran > 0 ? t.pengeluaran : 0;
-          if (showTarikTunai) {
-            rowsForMonth.push({
-              sortDate,
-              tanggal: tDate,
-              uraian: 'Penarikan tunai dari rekening Bank (untuk Kas Tunai)',
-              nomorBukti: t.nomorBukti || 'BB-001',
-              penerimaan: 0,
-              pengeluaran: nominal,
-            });
-            rowsForMonth.push({
-              sortDate,
-              tanggal: tDate,
-              uraian: 'Penerimaan kas tunai dari penarikan Bank',
-              nomorBukti: t.nomorBukti || 'SP2D-001',
-              penerimaan: nominal,
-              pengeluaran: 0,
-            });
-          }
-        } else if (t.metode === 'BANK' && (t.jenis === 'PENERIMAAN' || t.penerimaan > 0)) {
-          rowsForMonth.push({
-            sortDate,
-            tanggal: tDate,
-            uraian: t.uraian,
-            nomorBukti: t.nomorBukti || 'SP2D-001',
-            penerimaan: t.penerimaan,
-            pengeluaran: 0,
-          });
-        } else if (t.metode === 'BANK' && (t.jenis === 'PENGELUARAN' || t.pengeluaran > 0)) {
-          rowsForMonth.push({
-            sortDate,
-            tanggal: tDate,
-            uraian: t.uraian,
-            nomorBukti: t.nomorBukti || 'BB-001',
-            penerimaan: 0,
-            pengeluaran: t.pengeluaran,
-          });
-        } else if (t.metode === 'TUNAI' && (t.jenis === 'PENGELUARAN' || t.pengeluaran > 0)) {
-          rowsForMonth.push({
-            sortDate,
-            tanggal: tDate,
-            uraian: t.uraian,
-            nomorBukti: t.nomorBukti || 'KW-001',
-            penerimaan: 0,
-            pengeluaran: t.pengeluaran,
-          });
-        } else if (t.metode === 'TUNAI' && (t.jenis === 'PENERIMAAN' || t.penerimaan > 0)) {
-          rowsForMonth.push({
-            sortDate,
-            tanggal: tDate,
-            uraian: t.uraian,
-            nomorBukti: t.nomorBukti || 'BKT-001',
-            penerimaan: t.penerimaan,
-            pengeluaran: 0,
-          });
-        }
-
-        // Tepat di bawah belanja ini: sisipkan pajak terkait
-        const linkedTaxes = taxRowsThisMonth.filter((pRow) => {
-          if (usedTaxRowIds.has(pRow.id)) return false;
-          if (pRow.linkedTxId && pRow.linkedTxId === t.id) return true;
-          if (t.nomorBukti && pRow.nomorBukti && pRow.nomorBukti.trim() === t.nomorBukti.trim()) return true;
-          return false;
-        });
-
-        if (linkedTaxes.length > 0) {
-          const potonganList = linkedTaxes.filter((p) => p.penerimaan > 0);
-          potonganList.forEach((pRow) => {
-            usedTaxRowIds.add(pRow.id);
-            const pDate = formatToSlashDate(pRow.tanggal);
-            const pSortDate = indonesianDateToIso(pRow.tanggal) || sortDate;
-            rowsForMonth.push({
-              sortDate: pSortDate,
-              tanggal: pDate,
-              uraian: pRow.uraian,
-              nomorBukti: pRow.nomorBukti || t.nomorBukti || '-',
-              penerimaan: pRow.penerimaan,
-              pengeluaran: 0,
-              isTax: true,
-            });
-          });
-
-          const setoranList = linkedTaxes.filter((p) => p.pengeluaran > 0);
-          setoranList.forEach((pRow) => {
-            usedTaxRowIds.add(pRow.id);
-            const pDate = formatToSlashDate(pRow.tanggal);
-            const pSortDate = indonesianDateToIso(pRow.tanggal) || sortDate;
-            rowsForMonth.push({
-              sortDate: pSortDate,
-              tanggal: pDate,
-              uraian: pRow.uraian,
-              nomorBukti: pRow.nomorBukti || 'BPN-001',
-              penerimaan: 0,
-              pengeluaran: pRow.pengeluaran,
-              isTax: true,
-            });
-          });
-        }
-      });
-
-      // Sisipkan baris pajak mandiri jika ada
-      const unlinkedTaxes = taxRowsThisMonth.filter((p) => !usedTaxRowIds.has(p.id));
-      unlinkedTaxes.forEach((pRow) => {
-        const pDate = formatToSlashDate(pRow.tanggal);
-        const pSortDate = indonesianDateToIso(pRow.tanggal) || '9999-99-99';
-        if (pRow.penerimaan > 0) {
-          rowsForMonth.push({
-            sortDate: pSortDate,
-            tanggal: pDate,
-            uraian: pRow.uraian,
-            nomorBukti: pRow.nomorBukti || '-',
-            penerimaan: pRow.penerimaan,
-            pengeluaran: 0,
-            isTax: true,
-          });
-        }
-        if (pRow.pengeluaran > 0) {
-          rowsForMonth.push({
-            sortDate: pSortDate,
-            tanggal: pDate,
-            uraian: pRow.uraian,
-            nomorBukti: pRow.nomorBukti || 'BPN-001',
-            penerimaan: 0,
-            pengeluaran: pRow.pengeluaran,
-            isTax: true,
-          });
-        }
-      });
-
-      const finalExcelRows: ExcelBkuRow[] = rowsForMonth;
-
-      let runningSaldo = 0;
-      let monthTotPenerimaan = 0;
-      let monthTotPengeluaran = 0;
-
-      finalExcelRows.forEach((r, idx) => {
-        if (r.isInitial) {
-          runningSaldo = r.penerimaan;
-        } else {
-          runningSaldo += r.penerimaan - r.pengeluaran;
-          monthTotPenerimaan += r.penerimaan;
-          monthTotPengeluaran += r.pengeluaran;
-        }
-
+      group.bkuRows.forEach((r) => {
         sheet1Rows.push([
-          idx + 1,
+          r.no,
           r.tanggal,
           r.uraian,
           r.nomorBukti,
-          r.penerimaan > 0 ? r.penerimaan : '-',
-          r.pengeluaran > 0 ? r.pengeluaran : '-',
-          runningSaldo,
+          r.penerimaan > 0 ? r.penerimaan : '',
+          r.pengeluaran > 0 ? r.pengeluaran : '',
+          r.saldo,
         ]);
       });
 
-      runningCumulativeSaldoExcel = runningSaldo;
-
-      const totalPenerimaanSheet = isFirstMonth ? monthTotPenerimaan : prevMonthSaldo + monthTotPenerimaan;
-      const totalPengeluaranSheet = monthTotPengeluaran;
-
-      // Baris Bawah: JUMLAH
       sheet1Rows.push([
         '',
         '',
-        'JUMLAH',
         '',
-        totalPenerimaanSheet,
-        totalPengeluaranSheet,
-        runningCumulativeSaldoExcel,
+        'Total',
+        group.totalPenerimaanBku,
+        group.totalPengeluaranBku,
+        group.saldoAkhirBku,
       ]);
 
-      const tglTutup = formatToSlashDate(group.tanggalTutupBuku);
       sheet1Rows.push(['']);
-      sheet1Rows.push([`Pada hari ini : ${tglTutup} Buku Kas Umum ditutup dengan keadaan/posisi Buku sebagai berikut :`]);
-      sheet1Rows.push(['Saldo Buku Kas Umum', '', '', '', '', '', runningCumulativeSaldoExcel]);
-      sheet1Rows.push(['Terdiri dari :']);
-      sheet1Rows.push(['1. Saldo Bank', '', '', '', '', '', group.summary.saldoBank]);
-      sheet1Rows.push(['2. Saldo Kas Tunai', '', '', '', '', '', group.summary.saldoTunai]);
-      const taxSaldoMonth = matchingPajak ? matchingPajak.saldoAkhirPajak : 0;
-      if (taxSaldoMonth !== 0) {
-        sheet1Rows.push(['3. Saldo Kas Pajak (Belum Disetor)', '', '', '', '', '', taxSaldoMonth]);
-      }
-      sheet1Rows.push(['Jumlah (Bank + Tunai + Pajak)', '', '', '', '', '', group.summary.saldoBank + group.summary.saldoTunai + taxSaldoMonth]);
-      sheet1Rows.push(['Perbedaan', '', '', '', '', '', 0]);
-      sheet1Rows.push(['']);
-
-      // 3 Tanda Tangan: Kepala Sekolah, Ketua P2S, Bendahara
-      sheet1Rows.push(['Mengetahui,', '', '', 'Ketua P2SP', '', `${profile.tempatPelunasan || profile.kabupaten || 'Palasa'}, ${tglTutup}`, '']);
-      sheet1Rows.push([`Kepala ${profile.namaSekolah || 'Sekolah'}`, '', '', '', '', 'Bendahara', '']);
-      sheet1Rows.push(['', '', '', '', '', '', '']);
-      sheet1Rows.push(['', '', '', '', '', '', '']);
       sheet1Rows.push([
-        profile.namaKepalaSekolah, '', '',
-        profile.namaKetuaP2S || profile.namaPanitia || 'Ketua P2SP', '',
-        profile.namaBendahara, ''
+        `Pada hari ini ${group.closingDaySentence}, Buku Kas Umum ditutup dengan keadaan/posisi buku sebagai berikut:`,
+      ]);
+      sheet1Rows.push(['Saldo Buku Kas Umum', '', '', '', '', '', group.saldoAkhirBku]);
+      sheet1Rows.push(['Terdiri dari']);
+      sheet1Rows.push(['1. Saldo Bank', '', '', '', group.saldoAkhirBank, '', '']);
+      sheet1Rows.push(['2. Saldo Pembantu Kas Tunai', '', '', '', group.saldoAkhirTunai, '', '']);
+      sheet1Rows.push([
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        group.saldoAkhirBank + group.saldoAkhirTunai,
+      ]);
+      sheet1Rows.push(['', '', '', 'Perbedaan', '', '', group.perbedaan]);
+      sheet1Rows.push(['']);
+      sheet1Rows.push(['Rekapitulasi pajak (Buku Pembantu Pajak):']);
+      sheet1Rows.push([
+        'Pajak dipungut/dipotong (termasuk saldo awal)',
+        '',
+        '',
+        '',
+        '',
+        '',
+        group.totalPenerimaanPajak,
+      ]);
+      sheet1Rows.push(['Pajak disetor', '', '', '', '', '', group.totalPengeluaranPajak]);
+      sheet1Rows.push([
+        'Pajak belum disetor (termasuk dalam saldo BKU)',
+        '',
+        '',
+        '',
+        '',
+        '',
+        group.saldoAkhirPajak,
       ]);
       sheet1Rows.push([
-        `NIP. ${profile.nipKepalaSekolah}`, '', '',
-        '-', '',
-        `NIP. ${profile.nipBendahara}`, ''
+        'Catatan: pajak yang belum disetor masih berada di rekening bank/kas tunai dan wajib disetor pada bulan berikutnya.',
+      ]);
+      sheet1Rows.push(['']);
+
+      sheet1Rows.push(['', '', `${tempat}, ${group.tanggalTutupBuku}`]);
+      sheet1Rows.push(['', '', 'Mengetahui,']);
+      sheet1Rows.push([
+        `Kepala ${profile.namaSekolah || 'Sekolah'}`,
+        '',
+        'Ketua P2SP',
+        '',
+        'Bendahara',
+      ]);
+      sheet1Rows.push(['']);
+      sheet1Rows.push(['']);
+      sheet1Rows.push([
+        profile.namaKepalaSekolah,
+        '',
+        profile.namaKetuaP2S || profile.namaPanitia || 'Ketua P2SP',
+        '',
+        profile.namaBendahara,
+      ]);
+      sheet1Rows.push([
+        `NIP. ${profile.nipKepalaSekolah}`,
+        '',
+        '',
+        '',
+        `NIP. ${profile.nipBendahara}`,
       ]);
     });
 
     const ws1 = XLSX.utils.aoa_to_sheet(sheet1Rows);
     ws1['!cols'] = [
       { wch: 6 },
-      { wch: 14 },
-      { wch: 42 },
-      { wch: 16 },
+      { wch: 12 },
+      { wch: 48 },
+      { wch: 15 },
       { wch: 18 },
       { wch: 18 },
       { wch: 18 },
@@ -370,104 +171,89 @@ export function exportLpjToExcel(
     XLSX.utils.book_append_sheet(wb, ws1, 'BK UMUM');
 
     // ==========================================
-    // SHEET 2: BKU TUNAI (Per Bulan Tutup Buku)
+    // SHEET 2: BKU TUNAI (Format Dinas 2026: BUKU PEMBANTU KAS TUNAI)
     // ==========================================
     const sheet2Rows: (string | number)[][] = [];
 
-    monthlyGroups.forEach((group, gIdx) => {
+    dinasBooks.forEach((group, gIdx) => {
       if (gIdx > 0) {
         sheet2Rows.push(['']);
         sheet2Rows.push(['']);
-        sheet2Rows.push(['-------------------------------------------------------------------------------------------------------------']);
+        sheet2Rows.push([
+          '-------------------------------------------------------------------------------------------------------------',
+        ]);
         sheet2Rows.push(['']);
       }
 
-      sheet2Rows.push(['BUKU KAS TUNAI']);
-      sheet2Rows.push([profile.judulPekerjaan]);
-      sheet2Rows.push([`Bulan : ${group.label}`]);
-      sheet2Rows.push(['']);
-      sheet2Rows.push(['NAMA SEKOLAH', `: ${profile.namaSekolah}`]);
-      sheet2Rows.push(['ALAMAT', `: ${profile.alamat}`]);
-      sheet2Rows.push(['KECAMATAN', `: ${profile.kecamatan}`]);
-      sheet2Rows.push(['KABUPATEN', `: ${profile.kabupaten}`]);
+      sheet2Rows.push(['BUKU PEMBANTU KAS TUNAI']);
+      sheet2Rows.push([`Bulan ${group.label}`]);
+      sheet2Rows.push([profile.namaSekolah]);
       sheet2Rows.push(['']);
       sheet2Rows.push([
-        'NO.',
-        'TANGGAL',
-        'URAIAN',
-        'NO. BUKTI',
-        'PENERIMAAN (Rp)',
-        'PENGELUARAN (Rp)',
-        'SALDO (Rp)',
+        'No',
+        'Tanggal',
+        'Uraian',
+        'No. Bukti',
+        'Penerimaan (Rp)',
+        'Pengeluaran (Rp)',
+        'Saldo (Rp)',
       ]);
-      sheet2Rows.push(['1', '2', '3', '4', '5', '6', '7']);
 
-      group.bkuTunai.rows.forEach((r) => {
-        if (r.isInitialRow) {
-          sheet2Rows.push([
-            r.no,
-            formatToSlashDate(r.tanggal),
-            r.uraian,
-            '-',
-            r.penerimaan > 0 ? r.penerimaan : '',
-            '',
-            r.saldo,
-          ]);
-          return;
-        }
-
+      group.tunaiRows.forEach((r) => {
         sheet2Rows.push([
-          r.nomorBukti ? r.no : '',
-          formatToSlashDate(r.tanggal),
+          r.no,
+          r.tanggal,
           r.uraian,
-          r.nomorBukti || '',
+          r.nomorBukti,
           r.penerimaan > 0 ? r.penerimaan : '',
           r.pengeluaran > 0 ? r.pengeluaran : '',
           r.saldo,
         ]);
       });
 
-      const tglTutup = formatToSlashDate(group.tanggalTutupBuku);
       sheet2Rows.push([
-        'JUMLAH',
         '',
         '',
         '',
-        group.bkuTunai.totalPenerimaan,
-        group.bkuTunai.totalPengeluaran,
-        group.bkuTunai.saldoAkhir,
+        'Total',
+        group.totalPenerimaanTunai,
+        group.totalPengeluaranTunai,
+        group.saldoAkhirTunai,
       ]);
       sheet2Rows.push(['']);
-      sheet2Rows.push([`Pada hari ini : ${tglTutup}`]);
+      sheet2Rows.push(['', '', `${tempat}, ${group.tanggalTutupBuku}`]);
+      sheet2Rows.push(['', '', 'Mengetahui,']);
       sheet2Rows.push([
-        'Buku Kas Pembantu Tunai ditutup dengan keadaan/posisi Buku sebagai berikut :',
+        `Kepala ${profile.namaSekolah || 'Sekolah'}`,
+        '',
+        'Ketua P2SP',
+        '',
+        'Bendahara',
       ]);
-      sheet2Rows.push(['Sisa Saldo Kas Tunai', `: Rp ${group.summary.saldoTunai.toLocaleString('id-ID')}`]);
-      sheet2Rows.push(['Terbilang', `: ${terbilangRupiah(group.summary.saldoTunai)}`]);
       sheet2Rows.push(['']);
-      // 3 Tanda Tangan: Kepala Sekolah, Ketua P2S, Bendahara
-      sheet2Rows.push(['Mengetahui,', '', 'Ketua P2SP', '', `${profile.tempatPelunasan || profile.kabupaten || 'Palasa'}, ${tglTutup}`, '', '']);
-      sheet2Rows.push([`Kepala ${profile.namaSekolah || 'Sekolah'}`, '', '', '', 'Bendahara', '', '']);
-      sheet2Rows.push(['', '', '', '', '', '', '']);
-      sheet2Rows.push(['', '', '', '', '', '', '']);
+      sheet2Rows.push(['']);
       sheet2Rows.push([
-        profile.namaKepalaSekolah, '',
-        profile.namaKetuaP2S || profile.namaPanitia || 'Ketua P2SP', '',
-        profile.namaBendahara, '', ''
+        profile.namaKepalaSekolah,
+        '',
+        profile.namaKetuaP2S || profile.namaPanitia || 'Ketua P2SP',
+        '',
+        profile.namaBendahara,
       ]);
       sheet2Rows.push([
-        `NIP. ${profile.nipKepalaSekolah}`, '',
-        '-', '',
-        `NIP. ${profile.nipBendahara}`, '', ''
+        `NIP. ${profile.nipKepalaSekolah}`,
+        '',
+        '',
+        '',
+        `NIP. ${profile.nipBendahara}`,
       ]);
     });
 
     const ws2 = XLSX.utils.aoa_to_sheet(sheet2Rows);
     ws2['!cols'] = [
       { wch: 6 },
-      { wch: 18 },
-      { wch: 42 },
-      { wch: 14 },
+      { wch: 12 },
+      { wch: 48 },
+      { wch: 15 },
       { wch: 18 },
       { wch: 18 },
       { wch: 18 },
@@ -475,74 +261,89 @@ export function exportLpjToExcel(
     XLSX.utils.book_append_sheet(wb, ws2, 'BKU TUNAI');
 
     // ==========================================
-    // SHEET 3: BK BANK (Per Bulan Tutup Buku)
+    // SHEET 3: BK BANK (Format Dinas 2026: BUKU BANK)
     // ==========================================
     const sheet3Rows: (string | number)[][] = [];
 
-    monthlyGroups.forEach((group, gIdx) => {
+    dinasBooks.forEach((group, gIdx) => {
       if (gIdx > 0) {
         sheet3Rows.push(['']);
         sheet3Rows.push(['']);
-        sheet3Rows.push(['-------------------------------------------------------------------------------------------------------------']);
+        sheet3Rows.push([
+          '-------------------------------------------------------------------------------------------------------------',
+        ]);
         sheet3Rows.push(['']);
       }
 
-      sheet3Rows.push(['BUKU KAS BANK']);
-      sheet3Rows.push([`Bulan : ${group.label}`]);
+      sheet3Rows.push(['BUKU BANK']);
+      sheet3Rows.push([`Bulan ${group.label}`]);
+      sheet3Rows.push([profile.namaSekolah]);
       sheet3Rows.push(['']);
-      sheet3Rows.push(['Nama Sekolah', `: ${profile.namaSekolah}`]);
-      sheet3Rows.push(['Alamat', `: ${profile.alamat}`]);
-      sheet3Rows.push(['Kabupaten', `: ${profile.kabupaten}`]);
-      sheet3Rows.push(['Provinsi', `: ${profile.provinsi}`]);
-      sheet3Rows.push(['Tahun Anggaran', `: ${profile.tahunAnggaran}`]);
-      sheet3Rows.push(['']);
-      sheet3Rows.push(['NO', 'Tanggal', 'URAIAN', 'Nomor Bukti', 'Debet (Rp)', 'Kredit (Rp)', 'Saldo (Rp)']);
-      sheet3Rows.push(['1', '2', '3', '4', '5', '6', '7']);
+      sheet3Rows.push([
+        'No',
+        'Tanggal',
+        'Uraian',
+        'No. Bukti',
+        'Penerimaan (Rp)',
+        'Pengeluaran (Rp)',
+        'Saldo (Rp)',
+      ]);
 
-      group.bkBank.rows.forEach((r) => {
+      group.bankRows.forEach((r) => {
         sheet3Rows.push([
           r.no,
-          formatToSlashDate(r.tanggal),
+          r.tanggal,
           r.uraian,
-          r.nomorBukti || '',
-          r.debet > 0 ? r.debet : '',
-          r.kredit > 0 ? r.kredit : '',
+          r.nomorBukti,
+          r.penerimaan > 0 ? r.penerimaan : '',
+          r.pengeluaran > 0 ? r.pengeluaran : '',
           r.saldo,
         ]);
       });
 
-      const tglTutup = formatToSlashDate(group.tanggalTutupBuku);
       sheet3Rows.push([
         '',
         '',
-        'JUMLAH',
         '',
-        group.bkBank.totalDebet,
-        group.bkBank.totalKredit,
-        group.bkBank.saldoAkhir,
+        'Total',
+        group.totalPenerimaanBank,
+        group.totalPengeluaranBank,
+        group.saldoAkhirBank,
       ]);
       sheet3Rows.push(['']);
-      sheet3Rows.push([`Pada hari ini : ${tglTutup}`]);
+      sheet3Rows.push(['', '', `${tempat}, ${group.tanggalTutupBuku}`]);
+      sheet3Rows.push(['', '', 'Mengetahui,']);
       sheet3Rows.push([
-        'Buku Kas Bank ditutup dengan keadaan/posisi Buku sebagai berikut :',
+        `Kepala ${profile.namaSekolah || 'Sekolah'}`,
+        '',
+        'Ketua P2SP',
+        '',
+        'Bendahara',
       ]);
-      sheet3Rows.push(['Sisa Saldo Bank', `: Rp ${group.summary.saldoBank.toLocaleString('id-ID')}`]);
-      sheet3Rows.push(['Terbilang', `: ${terbilangRupiah(group.summary.saldoBank)}`]);
       sheet3Rows.push(['']);
-      sheet3Rows.push(['', '', profile.namaPanitia]);
-      sheet3Rows.push(['Kepala Sekolah', '', '', '', 'Bendahara']);
-      sheet3Rows.push(['', '', '', '', '']);
-      sheet3Rows.push(['', '', '', '', '']);
-      sheet3Rows.push([profile.namaKepalaSekolah, '', '', '', profile.namaBendahara]);
-      sheet3Rows.push([`NIP. ${profile.nipKepalaSekolah}`, '', '', '', `NIP. ${profile.nipBendahara}`]);
+      sheet3Rows.push(['']);
+      sheet3Rows.push([
+        profile.namaKepalaSekolah,
+        '',
+        profile.namaKetuaP2S || profile.namaPanitia || 'Ketua P2SP',
+        '',
+        profile.namaBendahara,
+      ]);
+      sheet3Rows.push([
+        `NIP. ${profile.nipKepalaSekolah}`,
+        '',
+        '',
+        '',
+        `NIP. ${profile.nipBendahara}`,
+      ]);
     });
 
     const ws3 = XLSX.utils.aoa_to_sheet(sheet3Rows);
     ws3['!cols'] = [
       { wch: 6 },
-      { wch: 18 },
-      { wch: 40 },
-      { wch: 14 },
+      { wch: 12 },
+      { wch: 48 },
+      { wch: 15 },
       { wch: 18 },
       { wch: 18 },
       { wch: 18 },
@@ -550,65 +351,128 @@ export function exportLpjToExcel(
     XLSX.utils.book_append_sheet(wb, ws3, 'BK BANK');
 
     // ==========================================
-    // SHEET 4: BKU PAJAK (Sesuai Gambar format_bku_pajak_d1c829d3.png + 3 Tanda Tangan)
+    // SHEET 4: BKU PAJAK (Format Dinas 2026: 10 Kolom Per Bulan)
     // ==========================================
-    let runningSaldoPajak = 0;
-    let totalTerimaPajak = 0;
-    let totalKeluarPajak = 0;
-    const pajakRowsComputed = (store.pajakRows || []).map((row, idx) => {
-      const terima = Number(row.penerimaan) || 0;
-      const keluar = Number(row.pengeluaran) || 0;
-      totalTerimaPajak += terima;
-      totalKeluarPajak += keluar;
-      runningSaldoPajak = runningSaldoPajak + terima - keluar;
-      return [
-        idx + 1,
-        formatToSlashDate(row.tanggal),
-        row.nomorBukti || '',
-        row.uraian,
-        terima > 0 ? terima : '-',
-        keluar > 0 ? keluar : '-',
-        runningSaldoPajak > 0 ? runningSaldoPajak : '-',
-      ];
-    });
+    const sheetPajakRows: (string | number)[][] = [];
 
-    const tglTutupPajak = formatToSlashDate(profile.tanggalTutupBuku || '31/08/2026');
-    const sheetPajakRows: (string | number)[][] = [
-      [profile.namaSekolah],
-      ['BUKU KAS UMUM'],
-      ['BUKU PEMBANTU PAJAK'],
-      [`BULAN : ${(profile.bulanLaporan || 'AGUSTUS 2026').toUpperCase()}`],
-      [],
-      ['Kepala Sekolah', `: ${profile.namaKepalaSekolah}`],
-      ['Bendahara Pengeluaran', `: ${profile.namaBendahara}`],
-      [],
-      ['No Urut', 'Tanggal', 'Nomor Bukti', 'Uraian', 'Penerimaan Rp.', 'Pengeluaran Rp.', 'Saldo Rp.'],
-      ['1', '2', '3', '4', '5', '6', '7'],
-      ...pajakRowsComputed,
-      ['', '', '', 'JUMLAH', totalTerimaPajak, totalKeluarPajak, runningSaldoPajak],
-      [],
-      ['Mengetahui,', '', '', 'Ketua P2SP', '', `${profile.tempatPelunasan || profile.kabupaten || 'Palasa'}, ${tglTutupPajak}`, ''],
-      [`Kepala ${profile.namaSekolah || 'Sekolah'}`, '', '', '', '', 'Bendahara', ''],
-      ['', '', '', '', '', '', ''],
-      ['', '', '', '', '', '', ''],
-      [
-        profile.namaKepalaSekolah, '', '',
-        profile.namaKetuaP2S || profile.namaPanitia || 'Ketua P2SP', '',
-        profile.namaBendahara, ''
-      ],
-      [
-        `NIP. ${profile.nipKepalaSekolah}`, '', '',
-        '', '',
-        `NIP. ${profile.nipBendahara}`, ''
-      ],
-    ];
+    dinasBooks.forEach((group, gIdx) => {
+      if (gIdx > 0) {
+        sheetPajakRows.push(['']);
+        sheetPajakRows.push(['']);
+        sheetPajakRows.push([
+          '-------------------------------------------------------------------------------------------------------------',
+        ]);
+        sheetPajakRows.push(['']);
+      }
+
+      sheetPajakRows.push(['BUKU PEMBANTU PAJAK']);
+      sheetPajakRows.push([`Bulan ${group.label}`]);
+      sheetPajakRows.push([profile.namaSekolah]);
+      sheetPajakRows.push(['']);
+      sheetPajakRows.push([
+        'No',
+        'Tanggal Transaksi',
+        'Uraian Transaksi',
+        'No. Bukti Transaksi',
+        'Jenis Bukti Pajak',
+        'Nomor Bukti Pajak',
+        'Jenis Pajak',
+        'Penerimaan (Rp)',
+        'Pengeluaran (Rp)',
+        'Saldo (Rp)',
+      ]);
+
+      if (group.pajakRows.length > 0) {
+        group.pajakRows.forEach((r) => {
+          sheetPajakRows.push([
+            r.noUrut,
+            r.tanggalShort,
+            r.uraian,
+            r.nomorBukti || '',
+            r.jenisBuktiPajakDisplay,
+            r.nomorBuktiPajakDisplay,
+            r.jenisPajakDisplay,
+            r.penerimaan > 0 ? r.penerimaan : r.isNihilTax ? '-' : '',
+            r.pengeluaran > 0 ? r.pengeluaran : '',
+            r.saldo > 0 ? r.saldo : '-',
+          ]);
+        });
+      } else {
+        for (let k = 0; k < 6; k++) {
+          sheetPajakRows.push(['', '', '', '', '', '', '', '', '', '']);
+        }
+      }
+
+      sheetPajakRows.push([
+        'Total',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        group.totalPenerimaanPajak > 0 ? group.totalPenerimaanPajak : '-',
+        group.totalPengeluaranPajak > 0 ? group.totalPengeluaranPajak : '-',
+        group.saldoAkhirPajak > 0 ? group.saldoAkhirPajak : '-',
+      ]);
+      sheetPajakRows.push([
+        'Saldo pajak belum disetor (Penerimaan - Pengeluaran)',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        group.saldoAkhirPajak > 0 ? group.saldoAkhirPajak : '-',
+        '',
+      ]);
+      sheetPajakRows.push(['']);
+      sheetPajakRows.push(['', '', '', `${tempat}, ${group.tanggalTutupBuku}`]);
+      sheetPajakRows.push(['', '', '', 'Mengetahui,']);
+      sheetPajakRows.push([
+        `Kepala ${profile.namaSekolah || 'Sekolah'}`,
+        '',
+        '',
+        'Ketua P2SP',
+        '',
+        '',
+        '',
+        'Bendahara',
+      ]);
+      sheetPajakRows.push(['']);
+      sheetPajakRows.push(['']);
+      sheetPajakRows.push([
+        profile.namaKepalaSekolah,
+        '',
+        '',
+        profile.namaKetuaP2S || profile.namaPanitia || 'Ketua P2SP',
+        '',
+        '',
+        '',
+        profile.namaBendahara,
+      ]);
+      sheetPajakRows.push([
+        `NIP. ${profile.nipKepalaSekolah}`,
+        '',
+        '',
+        '',
+        '',
+        '',
+        '',
+        `NIP. ${profile.nipBendahara}`,
+      ]);
+    });
 
     const wsPajak = XLSX.utils.aoa_to_sheet(sheetPajakRows);
     wsPajak['!cols'] = [
-      { wch: 10 },
+      { wch: 6 },
       { wch: 14 },
+      { wch: 46 },
       { wch: 16 },
-      { wch: 52 },
+      { wch: 15 },
+      { wch: 22 },
+      { wch: 14 },
       { wch: 18 },
       { wch: 18 },
       { wch: 18 },

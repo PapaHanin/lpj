@@ -19,29 +19,27 @@ import {
   Settings2,
   Info,
   ShieldCheck,
-  Filter,
   CheckCircle2,
-  AlertTriangle,
   ChevronDown,
   ChevronUp,
+  Send,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { useLpjStore } from '../store/lpjStore';
-import { PajakRowItem, JenisPajak } from '../types';
+import { PajakRowItem, JenisPajak, JenisBuktiPajak } from '../types';
 import { formatToSlashDate } from '../utils/dateUtils';
 import {
   hitungPajakDariBruto,
-  filterOnlyTaxableRows,
   detectTaxForTransaction,
   generatePajakRowsFromTransactions,
-  groupPajakRowsByMonthlyBooks,
-  MonthlyPajakGroup,
-  ComputedPajakRow,
-  OFFICIAL_P2SP_TAX_PRESETS,
-  DetectedTaxItem,
 } from '../utils/pajakUtils';
+import {
+  buildMonthlyDinasBooks,
+  DinasPajakDisplayRow,
+} from '../utils/dinasBooksBuilder';
+import { getNextDinasBuktiNumber } from '../utils/dinasTemplateUtils';
 import { triggerPrint } from '../utils/printHelper';
-import { terbilangRupiah } from '../utils/terbilang';
+import { formatRupiah } from '../utils/terbilang';
 import { BkuSearchBar, HighlightMatch, SearchActiveBanner } from './BkuSearchBar';
 import { matchesPajakRow } from '../utils/searchHelpers';
 
@@ -83,6 +81,7 @@ export const BkuPajakView: React.FC = () => {
     updatePajakRow,
     deletePajakRow,
     movePajakRow,
+    markTaxRowAsPaid,
     syncPajakFromTransactions,
     cleanUntaxedPajakRows,
     loadSamplePajakRows,
@@ -90,9 +89,13 @@ export const BkuPajakView: React.FC = () => {
     showToast,
   } = useLpjStore();
 
-  // Filter HANYA Belanja yang Ada Pajaknya (Sesuai Permintaan User & Aturan P2SP KPP Pratama)
-  const [onlyTaxableFilter, setOnlyTaxableFilter] = useState<boolean>(true);
   const [showTaxRulesGuide, setShowTaxRulesGuide] = useState<boolean>(false);
+
+  // State Modal Catat Setor Pajak (1-Klik untuk baris "Belum setor")
+  const [setorTargetRow, setSetorTargetRow] = useState<DinasPajakDisplayRow | null>(null);
+  const [setorTanggal, setSetorTanggal] = useState<string>('');
+  const [setorNomorBukti, setSetorNomorBukti] = useState<string>('');
+  const [setorNomorNtpn, setSetorNomorNtpn] = useState<string>('');
 
   // Modal Pilih Belanja Berpajak dari BKU
   const [isBatchSyncModalOpen, setIsBatchSyncModalOpen] = useState<boolean>(false);
@@ -183,18 +186,30 @@ export const BkuPajakView: React.FC = () => {
   const [selectedMonthKey, setSelectedMonthKey] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
 
-  // Mengelompokkan baris BKU Pajak ke dalam buku bulanan sesuai dengan bulan-bulan berjalan di BKU Tunai
+  // Mengelompokkan baris BKU Pajak ke dalam buku bulanan Format Dinas 2026 (10 Kolom)
   const monthlyPajakGroups = useMemo(
-    () => groupPajakRowsByMonthlyBooks(pajakRows, transactions, profile, onlyTaxableFilter),
-    [pajakRows, transactions, profile, onlyTaxableFilter]
+    () => buildMonthlyDinasBooks(transactions, pajakRows, profile),
+    [transactions, pajakRows, profile]
   );
+
+  const matchesDinasPajakSearch = (r: DinasPajakDisplayRow, query: string): boolean => {
+    if (matchesPajakRow(r, query)) return true;
+    const q = query.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      (r.jenisBuktiPajakDisplay || '').toLowerCase().includes(q) ||
+      (r.nomorBuktiPajakDisplay || '').toLowerCase().includes(q) ||
+      (r.jenisPajakDisplay || '').toLowerCase().includes(q) ||
+      (r.tanggalShort || '').toLowerCase().includes(q)
+    );
+  };
 
   const totalMatches = useMemo(() => {
     if (!searchQuery.trim()) return 0;
     let count = 0;
     for (const group of monthlyPajakGroups) {
-      for (const r of group.rows) {
-        if (!r.isInitialRow && matchesPajakRow(r, searchQuery)) {
+      for (const r of group.pajakRows) {
+        if (!r.isInitialRow && matchesDinasPajakSearch(r, searchQuery)) {
           count++;
         }
       }
@@ -212,21 +227,43 @@ export const BkuPajakView: React.FC = () => {
 
   // Seluruh baris yang sedang aktif ditampilkan di layar (untuk checkbox & select all)
   const allRenderedRows = useMemo(() => {
-    return groupsToRender.flatMap((g) => g.rows);
+    return groupsToRender.flatMap((g) => g.pajakRows);
   }, [groupsToRender]);
 
-  const totalPenerimaanPajakAll = useMemo(() => {
-    return groupsToRender.reduce((sum, g) => sum + g.totalPenerimaanPajak, 0);
-  }, [groupsToRender]);
+  // Handler Modal 1-Klik Catat Penyetoran Pajak (BPN / BPD)
+  const handleOpenSetorModal = (row: DinasPajakDisplayRow) => {
+    const isDaerah =
+      (row.jenisPajakDisplay || row.jenisPajak || '').toLowerCase().includes('daerah') ||
+      (row.uraian || '').toLowerCase().includes('pbjt');
+    const defaultDate = formatToSlashDate(row.tanggal);
+    const suggestedNoBukti = getNextDinasBuktiNumber(
+      isDaerah ? 'BPD' : 'BPN',
+      defaultDate,
+      transactions,
+      pajakRows
+    );
+    setSetorTargetRow(row);
+    setSetorTanggal(defaultDate);
+    setSetorNomorBukti(suggestedNoBukti);
+    setSetorNomorNtpn('');
+  };
 
-  const totalPengeluaranPajakAll = useMemo(() => {
-    return groupsToRender.reduce((sum, g) => sum + g.totalPengeluaranPajak, 0);
-  }, [groupsToRender]);
-
-  const latestSaldoAkhirPajak = useMemo(() => {
-    if (groupsToRender.length === 0) return 0;
-    return groupsToRender[groupsToRender.length - 1].saldoAkhirPajak;
-  }, [groupsToRender]);
+  const handleSubmitSetorPajak = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!setorTargetRow) return;
+    const cleanTgl = formatToSlashDate(setorTanggal);
+    markTaxRowAsPaid(setorTargetRow.id, {
+      tanggalSetor: cleanTgl,
+      nomorBuktiSetor: setorNomorBukti.trim() || 'BPN-001',
+      nomorNtpn: setorNomorNtpn.trim(),
+    });
+    showToast({
+      type: 'success',
+      title: 'Penyetoran Pajak Dicatat',
+      message: `Setor ${setorTargetRow.jenisPajakDisplay} sebesar Rp ${setorTargetRow.penerimaan.toLocaleString('id-ID')} (${setorNomorBukti.trim()}) otomatis tersinkron ke 4 buku.`,
+    });
+    setSetorTargetRow(null);
+  };
 
   // Helper membuat daftar taxItems dari pilihan dropdown JenisPajak
   const buildTaxItemsFromJenis = (jenis: JenisPajak, nilaiBelanja: number): TaxEntryDraft[] => {
@@ -769,6 +806,10 @@ export const BkuPajakView: React.FC = () => {
       penerimaan: Number(editingRow.penerimaan) || 0,
       pengeluaran: Number(editingRow.pengeluaran) || 0,
       isTaxRow: editingRow.isTaxRow,
+      jenisPajak: editingRow.jenisPajak,
+      jenisBuktiPajak: editingRow.jenisBuktiPajak,
+      nomorBuktiPajak: editingRow.nomorBuktiPajak,
+      metodeSumber: editingRow.metodeSumber,
     });
     setEditingRow(null);
     showToast({
@@ -783,74 +824,80 @@ export const BkuPajakView: React.FC = () => {
 
     groupsToRender.forEach((group) => {
       const rowsData =
-        group.rows.length > 0
-          ? group.rows.map((r) => [
+        group.pajakRows.length > 0
+          ? group.pajakRows.map((r) => [
               r.noUrut,
-              r.tanggalFormatted,
-              r.nomorBukti || '',
+              r.tanggalShort,
               r.uraian,
-              r.penerimaan > 0 ? `Rp ${r.penerimaan.toLocaleString('id-ID')}` : 'Rp -',
-              r.pengeluaran > 0 ? `Rp ${r.pengeluaran.toLocaleString('id-ID')}` : 'Rp -',
-              r.saldo > 0 ? `Rp ${r.saldo.toLocaleString('id-ID')}` : 'Rp -',
+              r.nomorBukti || '',
+              r.jenisBuktiPajakDisplay,
+              r.nomorBuktiPajakDisplay,
+              r.jenisPajakDisplay,
+              r.penerimaan > 0 ? r.penerimaan : r.isNihilTax ? '-' : '',
+              r.pengeluaran > 0 ? r.pengeluaran : '',
+              r.saldo > 0 ? r.saldo : '-',
             ])
-          : Array.from({ length: 6 }).map(() => ['', '', '', '', '', '', '']);
+          : Array.from({ length: 6 }).map(() => ['', '', '', '', '', '', '', '', '', '']);
 
       const aoa: (string | number)[][] = [
-        [profile.namaSekolah],
-        ['BUKU KAS UMUM'],
         ['BUKU PEMBANTU PAJAK'],
-        [`BULAN : ${group.label.toUpperCase()}`],
-        [],
-        ['Kepala Sekolah', `: ${profile.namaKepalaSekolah}`],
-        ['Bendahara Pengeluaran', `: ${profile.namaBendahara}`],
+        [`Bulan ${group.label}`],
+        [profile.namaSekolah],
         [],
         [
-          'No Urut',
-          'Tanggal',
-          'Nomor Bukti',
-          'Uraian',
-          'Penerimaan Rp.',
-          'Pengeluaran Rp.',
-          'Saldo Rp.',
+          'No',
+          'Tanggal Transaksi',
+          'Uraian Transaksi',
+          'No. Bukti Transaksi',
+          'Jenis Bukti Pajak',
+          'Nomor Bukti Pajak',
+          'Jenis Pajak',
+          'Penerimaan (Rp)',
+          'Pengeluaran (Rp)',
+          'Saldo (Rp)',
         ],
         ...rowsData,
         [
+          'Total',
           '',
           '',
           '',
-          `JUMLAH PAJAK BULAN ${group.monthName.toUpperCase()}`,
-          group.totalPenerimaanPajak > 0
-            ? `Rp ${group.totalPenerimaanPajak.toLocaleString('id-ID')}`
-            : 'Rp -',
-          group.totalPengeluaranPajak > 0
-            ? `Rp ${group.totalPengeluaranPajak.toLocaleString('id-ID')}`
-            : 'Rp -',
-          group.saldoAkhirPajak > 0
-            ? `Rp ${group.saldoAkhirPajak.toLocaleString('id-ID')}`
-            : 'Rp -',
+          '',
+          '',
+          '',
+          group.totalPenerimaanPajak > 0 ? group.totalPenerimaanPajak : '-',
+          group.totalPengeluaranPajak > 0 ? group.totalPengeluaranPajak : '-',
+          group.saldoAkhirPajak > 0 ? group.saldoAkhirPajak : '-',
+        ],
+        [
+          'Saldo pajak belum disetor (Penerimaan - Pengeluaran)',
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          group.saldoAkhirPajak > 0 ? group.saldoAkhirPajak : '-',
+          '',
         ],
         [],
         [
-          `Pada hari ini : ${group.tanggalTutupBuku} Buku Pembantu Pajak ditutup dengan posisi saldo pajak sebesar : Rp ${group.saldoAkhirPajak.toLocaleString('id-ID')} (${group.saldoAkhirPajak === 0 ? 'Nihil' : terbilangRupiah(group.saldoAkhirPajak)})`,
+          '',
+          '',
+          '',
+          `${profile.tempatPelunasan || profile.kabupaten || 'Palasa'}, ${group.tanggalTutupBuku}`,
         ],
-        [],
+        ['', '', '', 'Mengetahui,'],
         [
-          'Mengetahui,',
+          `Kepala ${profile.namaSekolah || 'Sekolah'}`,
           '',
           '',
           'Ketua P2SP',
           '',
-          `${profile.tempatPelunasan || 'Palasa'}, ${group.tanggalTutupBuku}`,
-          '',
-        ],
-        [
-          `Kepala ${profile.namaSekolah}`,
-          '',
-          '',
           '',
           '',
           'Bendahara',
-          '',
         ],
         [],
         [],
@@ -861,43 +908,53 @@ export const BkuPajakView: React.FC = () => {
           '',
           profile.namaKetuaP2S || profile.namaPanitia || 'Ketua P2SP',
           '',
-          profile.namaBendahara,
           '',
+          '',
+          profile.namaBendahara,
         ],
         [
           `NIP. ${profile.nipKepalaSekolah}`,
           '',
           '',
-          '-',
+          '',
+          '',
+          '',
           '',
           `NIP. ${profile.nipBendahara}`,
-          '',
         ],
       ];
 
       const ws = XLSX.utils.aoa_to_sheet(aoa);
+      const totalRowIdx = 5 + rowsData.length;
       ws['!merges'] = [
-        { s: { r: 0, c: 0 }, e: { r: 0, c: 6 } },
-        { s: { r: 1, c: 0 }, e: { r: 1, c: 6 } },
-        { s: { r: 2, c: 0 }, e: { r: 2, c: 6 } },
-        { s: { r: 3, c: 0 }, e: { r: 3, c: 6 } },
+        { s: { r: 0, c: 0 }, e: { r: 0, c: 9 } },
+        { s: { r: 1, c: 0 }, e: { r: 1, c: 9 } },
+        { s: { r: 2, c: 0 }, e: { r: 2, c: 9 } },
+        { s: { r: totalRowIdx, c: 0 }, e: { r: totalRowIdx, c: 6 } },
+        { s: { r: totalRowIdx + 1, c: 0 }, e: { r: totalRowIdx + 1, c: 6 } },
+        { s: { r: totalRowIdx + 1, c: 7 }, e: { r: totalRowIdx + 1, c: 8 } },
       ];
       ws['!cols'] = [
-        { wch: 9 },
-        { wch: 13 },
+        { wch: 6 },
         { wch: 15 },
-        { wch: 46 },
+        { wch: 44 },
+        { wch: 16 },
+        { wch: 15 },
+        { wch: 22 },
+        { wch: 14 },
         { wch: 18 },
         { wch: 18 },
         { wch: 18 },
       ];
 
-      const sheetName = `Pajak ${group.monthName} ${group.year}`.replace(/[\\/?*:[\]]/g, '').substring(0, 31);
+      const sheetName = `Pajak ${group.monthName} ${group.year}`
+        .replace(/[\\/?*:[\]]/g, '')
+        .substring(0, 31);
       XLSX.utils.book_append_sheet(wb, ws, sheetName);
     });
 
     const safeSchool = profile.namaSekolah.replace(/[^a-zA-Z0-9]/g, '_');
-    XLSX.writeFile(wb, `BKU_PAJAK_${safeSchool}_SEMUA_BULAN.xlsx`);
+    XLSX.writeFile(wb, `BKU_PAJAK_${safeSchool}_FORMAT_DINAS.xlsx`);
   };
 
   return (
@@ -911,11 +968,11 @@ export const BkuPajakView: React.FC = () => {
               Buku Pembantu Pajak (BKU Pajak)
             </h2>
             <span className="bg-amber-400 text-purple-950 text-[11px] font-black px-2 py-0.5 rounded-md shadow-xs">
-              Format Resmi Gambar (7 Kolom + 3 TTD)
+              Format Resmi Dinas 2026 (10 Kolom + NTPN/NTPD)
             </span>
           </div>
           <p className="text-xs text-purple-200/90 mt-0.5">
-            Centang kotak pada baris tabel untuk mengedit atau menghapus beberapa transaksi sekaligus. Mendukung kombinasi multi-pajak & kustomisasi tarif pajak sendiri.
+            Otomatis menampilkan Jenis Bukti Pajak, Nomor Faktur/BPU/NTPN, Jenis Pajak, dan tombol 1-klik Setor untuk pajak yang berstatus Belum Setor.
           </p>
         </div>
 
@@ -1088,20 +1145,6 @@ export const BkuPajakView: React.FC = () => {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => setOnlyTaxableFilter((v) => !v)}
-              className={`flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-xl border transition cursor-pointer ${
-                onlyTaxableFilter
-                  ? 'bg-amber-400 text-purple-950 border-amber-500 font-black shadow-xs'
-                  : 'bg-purple-900/80 text-purple-200 border-purple-700'
-              }`}
-              title="Aktifkan untuk menyembunyikan semua transaksi yang pajaknya Rp 0"
-            >
-              <Filter className="w-3.5 h-3.5" />
-              <span>{onlyTaxableFilter ? '✓ Filter: Hanya Belanja Berpajak' : 'Tampilkan Semua Baris'}</span>
-            </button>
-
-            <button
-              type="button"
               onClick={() => setShowTaxRulesGuide((v) => !v)}
               className="flex items-center gap-1 text-xs font-bold text-amber-300 hover:text-amber-200 bg-purple-950/80 border border-amber-400/30 px-3 py-1.5 rounded-xl transition cursor-pointer"
             >
@@ -1257,55 +1300,34 @@ export const BkuPajakView: React.FC = () => {
         label="transaksi BKU pajak"
       />
 
-      {/* Render Each Running Month Sheet matching BKU Tunai & Format Resmi */}
+      {/* Render Each Running Month Sheet matching Format Resmi Dinas 2026 (10 Kolom) */}
       {groupsToRender.map((group, gIdx) => (
         <div
           key={group.monthKey}
-          className={`bg-white rounded-xl shadow-md border border-slate-300 p-6 sm:p-8 print:p-0 print:border-none print:shadow-none print:w-full text-black sheet-paper font-sans ${
+          className={`bg-white rounded-xl shadow-md border border-slate-300 p-5 sm:p-7 print:p-0 print:border-none print:shadow-none print:w-full text-black sheet-paper font-sans ${
             gIdx > 0 ? 'mt-8 print:mt-0 print:break-before-page' : ''
           }`}
         >
-          {/* Centered Header Titles */}
-          <div className="text-center space-y-0.5 mb-5 text-black">
+          {/* Centered Header Titles Format Resmi Dinas */}
+          <div className="text-center space-y-0.5 mb-4 text-black">
             <h1 className="text-sm sm:text-base font-bold uppercase tracking-wide text-black">
-              {profile.namaSekolah}
-            </h1>
-            <h2 className="text-sm sm:text-base font-bold uppercase tracking-wide text-black">
-              BUKU KAS UMUM
-            </h2>
-            <h3 className="text-sm sm:text-base font-bold uppercase tracking-wide text-black">
               BUKU PEMBANTU PAJAK
-            </h3>
-            <p className="text-xs sm:text-sm font-bold uppercase text-black">
-              BULAN : {group.label.toUpperCase()}
+            </h1>
+            <p className="text-xs sm:text-sm font-bold text-black">
+              Bulan {group.label}
+            </p>
+            <p className="text-[11px] font-semibold text-slate-700 print:text-black">
+              {profile.namaSekolah}
             </p>
           </div>
 
-          {/* Left Metadata: Kepala Sekolah & Bendahara Pengeluaran */}
-          <div className="mb-3 text-xs sm:text-[13px] print:text-[11px] text-black font-semibold">
-            <table className="border-none">
-              <tbody>
-                <tr>
-                  <td className="pr-4 py-0.5 font-semibold text-black">Kepala Sekolah</td>
-                  <td className="pr-2 py-0.5 font-semibold text-black">:</td>
-                  <td className="py-0.5 font-semibold text-black">{profile.namaKepalaSekolah}</td>
-                </tr>
-                <tr>
-                  <td className="pr-4 py-0.5 font-semibold text-black">Bendahara Pengeluaran</td>
-                  <td className="pr-2 py-0.5 font-semibold text-black">:</td>
-                  <td className="py-0.5 font-semibold text-black">{profile.namaBendahara}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-
-          {/* Main 7-Column Table (+ Checkbox & Aksi hidden in print) */}
+          {/* Main 10-Column Dinas Table (+ Checkbox & Aksi hidden in print) */}
           <div className="overflow-x-auto print:overflow-visible">
-            <table className="w-full border-collapse border border-black text-xs sm:text-[12.5px] print:text-[10.5px] text-black">
+            <table className="w-full border-collapse border border-black text-[11.5px] sm:text-[12px] print:text-[9.5px] text-black">
               <thead>
-                <tr className="bg-white text-black font-bold text-center">
+                <tr className="bg-[#ffff00] text-black font-bold text-center">
                   <th
-                    className="border border-black py-2 px-2 w-10 align-middle print:hidden bg-amber-50 cursor-pointer"
+                    className="border border-black py-2 px-1.5 w-8 align-middle print:hidden bg-amber-100 cursor-pointer"
                     onClick={toggleSelectAll}
                     title="Centang / Batal Centang Semua Baris"
                   >
@@ -1314,31 +1336,38 @@ export const BkuPajakView: React.FC = () => {
                       checked={isAllSelected}
                       onChange={toggleSelectAll}
                       onClick={(e) => e.stopPropagation()}
-                      className="w-4 h-4 accent-purple-900 rounded cursor-pointer"
+                      className="w-3.5 h-3.5 accent-purple-900 rounded cursor-pointer"
                     />
                   </th>
-                  <th className="border border-black py-2 px-1.5 w-12 align-middle">
-                    No<br />Urut
+                  <th className="border border-black py-2 px-1.5 w-9 align-middle">No</th>
+                  <th className="border border-black py-2 px-1.5 w-20 align-middle">
+                    Tanggal Transaksi
                   </th>
-                  <th className="border border-black py-2 px-2 w-24 align-middle">
-                    Tanggal
+                  <th className="border border-black py-2 px-2.5 text-center align-middle min-w-[200px]">
+                    Uraian Transaksi
+                  </th>
+                  <th className="border border-black py-2 px-1.5 w-24 align-middle">
+                    No. Bukti Transaksi
+                  </th>
+                  <th className="border border-black py-2 px-1.5 w-24 align-middle">
+                    Jenis Bukti Pajak
+                  </th>
+                  <th className="border border-black py-2 px-2 w-32 align-middle">
+                    Nomor Bukti Pajak
+                  </th>
+                  <th className="border border-black py-2 px-1.5 w-24 align-middle">
+                    Jenis Pajak
                   </th>
                   <th className="border border-black py-2 px-2 w-28 align-middle">
-                    Nomor Bukti
+                    Penerimaan (Rp)
                   </th>
-                  <th className="border border-black py-2 px-3 text-center align-middle">
-                    Uraian
+                  <th className="border border-black py-2 px-2 w-28 align-middle">
+                    Pengeluaran (Rp)
                   </th>
-                  <th className="border border-black py-2 px-2.5 w-36 align-middle">
-                    Penerimaan<br />Rp.
+                  <th className="border border-black py-2 px-2 w-28 align-middle">
+                    Saldo (Rp)
                   </th>
-                  <th className="border border-black py-2 px-2.5 w-36 align-middle">
-                    Pengeluaran<br />Rp.
-                  </th>
-                  <th className="border border-black py-2 px-2.5 w-36 align-middle">
-                    Saldo<br />Rp.
-                  </th>
-                  <th className="border border-black py-2 px-2 w-24 align-middle print:hidden bg-slate-100">
+                  <th className="border border-black py-2 px-1.5 w-28 align-middle print:hidden bg-slate-100">
                     Aksi
                   </th>
                 </tr>
@@ -1347,21 +1376,23 @@ export const BkuPajakView: React.FC = () => {
                 {(() => {
                   const isSearching = searchQuery.trim().length > 0;
                   const rowsToDisplay = isSearching
-                    ? group.rows.filter((r) => !r.isInitialRow && matchesPajakRow(r, searchQuery))
-                    : group.rows;
+                    ? group.pajakRows.filter(
+                        (r) => !r.isInitialRow && matchesDinasPajakSearch(r, searchQuery)
+                      )
+                    : group.pajakRows;
 
                   if (isSearching && rowsToDisplay.length === 0) {
                     return (
                       <tr>
                         <td
-                          colSpan={9}
+                          colSpan={12}
                           className="border border-black py-8 px-4 text-center bg-amber-50/60 text-slate-700"
                         >
                           <p className="font-bold text-sm text-slate-800">
                             Tidak ada catatan pajak yang cocok dengan &quot;{searchQuery}&quot; pada bulan {group.label}.
                           </p>
                           <p className="text-xs text-slate-500 mt-1">
-                            Coba kata kunci lain (uraian belanja, nomor bukti, jenis pajak, atau nominal) atau klik &quot;Reset&quot;.
+                            Coba kata kunci lain (uraian, no. bukti, nomor faktur/NTPN, jenis pajak, atau nominal).
                           </p>
                         </td>
                       </tr>
@@ -1373,15 +1404,18 @@ export const BkuPajakView: React.FC = () => {
                       <>
                         {Array.from({ length: 6 }).map((_, emptyIdx) => (
                           <tr key={`empty-${group.monthKey}-${emptyIdx}`} className="h-8 text-black">
-                            <td className="border border-black py-2.5 px-2 text-center print:hidden bg-white">&nbsp;</td>
-                            <td className="border border-black py-2.5 px-1.5 text-center">&nbsp;</td>
-                            <td className="border border-black py-2.5 px-2 text-center">&nbsp;</td>
-                            <td className="border border-black py-2.5 px-2 text-center">&nbsp;</td>
-                            <td className="border border-black py-2.5 px-3 text-left">&nbsp;</td>
-                            <td className="border border-black py-2.5 px-2.5 text-right">&nbsp;</td>
-                            <td className="border border-black py-2.5 px-2.5 text-right">&nbsp;</td>
-                            <td className="border border-black py-2.5 px-2.5 text-right">&nbsp;</td>
-                            <td className="border border-black py-2.5 px-2 text-center print:hidden bg-slate-50/50">&nbsp;</td>
+                            <td className="border border-black py-2 px-1.5 text-center print:hidden bg-white">&nbsp;</td>
+                            <td className="border border-black py-2 px-1.5 text-center">&nbsp;</td>
+                            <td className="border border-black py-2 px-1.5 text-center">&nbsp;</td>
+                            <td className="border border-black py-2 px-2.5 text-left">&nbsp;</td>
+                            <td className="border border-black py-2 px-1.5 text-center">&nbsp;</td>
+                            <td className="border border-black py-2 px-1.5 text-center">&nbsp;</td>
+                            <td className="border border-black py-2 px-1.5 text-center">&nbsp;</td>
+                            <td className="border border-black py-2 px-1.5 text-center">&nbsp;</td>
+                            <td className="border border-black py-2 px-2 text-right">&nbsp;</td>
+                            <td className="border border-black py-2 px-2 text-right">&nbsp;</td>
+                            <td className="border border-black py-2 px-2 text-right bg-[#c6efce]">&nbsp;</td>
+                            <td className="border border-black py-2 px-1.5 text-center print:hidden bg-slate-50/50">&nbsp;</td>
                           </tr>
                         ))}
                       </>
@@ -1403,7 +1437,7 @@ export const BkuPajakView: React.FC = () => {
                       >
                         {/* Kotak Centang (Hidden in Print) */}
                         <td
-                          className="border border-black py-1 px-2 text-center print:hidden cursor-pointer"
+                          className="border border-black py-1 px-1.5 text-center print:hidden cursor-pointer"
                           onClick={() => !r.isInitialRow && toggleSelectRow(r.id)}
                         >
                           {!r.isInitialRow && (
@@ -1412,23 +1446,38 @@ export const BkuPajakView: React.FC = () => {
                               checked={isChecked}
                               onChange={() => toggleSelectRow(r.id)}
                               onClick={(e) => e.stopPropagation()}
-                              className="w-4 h-4 accent-purple-900 rounded cursor-pointer"
+                              className="w-3.5 h-3.5 accent-purple-900 rounded cursor-pointer"
                             />
                           )}
                         </td>
 
-                        {/* No Urut */}
+                        {/* 1. No */}
                         <td className="border border-black py-1 px-1.5 text-center font-mono">
                           {r.noUrut}
                         </td>
 
-                        {/* Tanggal (DD/MM/YYYY) */}
-                        <td className="border border-black py-1 px-2 text-center font-mono whitespace-nowrap">
-                          <HighlightMatch text={r.tanggalFormatted} query={searchQuery} />
+                        {/* 2. Tanggal Transaksi (dd/mm/yy) */}
+                        <td className="border border-black py-1 px-1.5 text-center font-mono whitespace-nowrap">
+                          <HighlightMatch text={r.tanggalShort} query={searchQuery} />
                         </td>
 
-                        {/* Nomor Bukti */}
-                        <td className="border border-black py-1 px-2 text-center font-mono whitespace-nowrap">
+                        {/* 3. Uraian Transaksi */}
+                        <td className="border border-black py-1 px-2 text-left leading-snug">
+                          <HighlightMatch text={r.uraian} query={searchQuery} />
+                          {r.isBelumSetor && (
+                            <span className="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-400 text-[10px] font-bold print:hidden">
+                              Belum setor
+                            </span>
+                          )}
+                          {r.isNihilTax && (
+                            <span className="ml-1.5 inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-300 text-[10px] font-semibold print:hidden">
+                              Nihil 0%
+                            </span>
+                          )}
+                        </td>
+
+                        {/* 4. No. Bukti Transaksi */}
+                        <td className="border border-black py-1 px-1.5 text-center font-mono whitespace-nowrap">
                           {r.nomorBukti ? (
                             <HighlightMatch text={r.nomorBukti} query={searchQuery} />
                           ) : (
@@ -1436,59 +1485,67 @@ export const BkuPajakView: React.FC = () => {
                           )}
                         </td>
 
-                        {/* Uraian */}
-                        <td className="border border-black py-1 px-2.5 text-left">
-                          <HighlightMatch text={r.uraian} query={searchQuery} />
+                        {/* 5. Jenis Bukti Pajak */}
+                        <td className="border border-black py-1 px-1.5 text-center whitespace-nowrap">
+                          <HighlightMatch text={r.jenisBuktiPajakDisplay} query={searchQuery} />
                         </td>
 
-                        {/* Penerimaan Rp. */}
-                        <td className="border border-black py-1 px-2 font-mono whitespace-nowrap">
-                          <div className="flex items-center justify-between gap-1">
-                            <span>Rp</span>
-                            <span>
-                              {r.penerimaan > 0 ? (
-                                <HighlightMatch
-                                  text={r.penerimaan.toLocaleString('id-ID')}
-                                  query={searchQuery}
-                                />
-                              ) : (
-                                '-'
-                              )}
-                            </span>
-                          </div>
+                        {/* 6. Nomor Bukti Pajak */}
+                        <td className="border border-black py-1 px-1.5 text-center font-mono text-[10.5px] print:text-[9px] break-all">
+                          <HighlightMatch text={r.nomorBuktiPajakDisplay} query={searchQuery} />
                         </td>
 
-                        {/* Pengeluaran Rp. */}
-                        <td className="border border-black py-1 px-2 font-mono whitespace-nowrap">
-                          <div className="flex items-center justify-between gap-1">
-                            <span>Rp</span>
-                            <span>
-                              {r.pengeluaran > 0 ? (
-                                <HighlightMatch
-                                  text={r.pengeluaran.toLocaleString('id-ID')}
-                                  query={searchQuery}
-                                />
-                              ) : (
-                                '-'
-                              )}
-                            </span>
-                          </div>
+                        {/* 7. Jenis Pajak */}
+                        <td className="border border-black py-1 px-1.5 text-center whitespace-nowrap">
+                          <HighlightMatch text={r.jenisPajakDisplay} query={searchQuery} />
                         </td>
 
-                        {/* Saldo Rp. */}
-                        <td className="border border-black py-1 px-2 font-mono whitespace-nowrap">
-                          <div className="flex items-center justify-between gap-1">
-                            <span>Rp</span>
-                            <span>
-                              {r.saldo > 0 ? r.saldo.toLocaleString('id-ID') : '-'}
-                            </span>
-                          </div>
+                        {/* 8. Penerimaan (Rp) */}
+                        <td className="border border-black py-1 px-2 text-right font-mono whitespace-nowrap">
+                          {r.penerimaan > 0 ? (
+                            <HighlightMatch
+                              text={formatRupiah(r.penerimaan, false)}
+                              query={searchQuery}
+                            />
+                          ) : r.isNihilTax ? (
+                            '-'
+                          ) : (
+                            ''
+                          )}
+                        </td>
+
+                        {/* 9. Pengeluaran (Rp) */}
+                        <td className="border border-black py-1 px-2 text-right font-mono whitespace-nowrap">
+                          {r.pengeluaran > 0 ? (
+                            <HighlightMatch
+                              text={formatRupiah(r.pengeluaran, false)}
+                              query={searchQuery}
+                            />
+                          ) : (
+                            ''
+                          )}
+                        </td>
+
+                        {/* 10. Saldo (Rp) - Hijau Dinas */}
+                        <td className="border border-black py-1 px-2 text-right font-mono whitespace-nowrap bg-[#c6efce]">
+                          {r.saldo > 0 ? formatRupiah(r.saldo, false) : '-'}
                         </td>
 
                         {/* Aksi (Hidden in Print) */}
-                        <td className="border border-black py-1 px-1.5 text-center print:hidden bg-slate-50/80 whitespace-nowrap">
+                        <td className="border border-black py-1 px-1 text-center print:hidden bg-slate-50/80 whitespace-nowrap">
                           {!r.isInitialRow ? (
-                            <div className="flex items-center justify-center gap-1">
+                            <div className="flex items-center justify-center gap-0.5">
+                              {r.isBelumSetor && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenSetorModal(r)}
+                                  className="px-1.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-black flex items-center gap-0.5 cursor-pointer mr-0.5 shadow-xs"
+                                  title="Catat Penyetoran Pajak (BPN/BPD + NTPN/NTPD)"
+                                >
+                                  <Send className="w-2.5 h-2.5" />
+                                  <span>Setor</span>
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => movePajakRow(r.id, 'up')}
@@ -1535,67 +1592,68 @@ export const BkuPajakView: React.FC = () => {
                   });
                 })()}
 
-                {/* Summary Footer Row for this Month */}
-                <tr className="bg-slate-50 print:bg-white font-bold text-black border-t-2 border-black">
-                  <td className="border border-black py-1.5 px-1 print:hidden bg-slate-100"></td>
+                {/* Footer Baris 1: Total (Kuning + Hijau Format Dinas) */}
+                <tr className="font-bold text-black border-t-2 border-black">
+                  <td className="border border-black py-1.5 px-1 print:hidden bg-[#ffff00]"></td>
                   <td
-                    colSpan={4}
-                    className="border border-black py-1.5 px-3 text-center uppercase tracking-wide font-black"
+                    colSpan={7}
+                    className="border border-black py-1.5 px-3 text-center font-bold bg-[#ffff00]"
                   >
-                    JUMLAH PAJAK BULAN {group.monthName.toUpperCase()}
+                    Total
                   </td>
-                  <td className="border border-black py-1.5 px-2 font-mono whitespace-nowrap">
-                    <div className="flex items-center justify-between gap-1">
-                      <span>Rp</span>
-                      <span>
-                        {group.totalPenerimaanPajak > 0
-                          ? group.totalPenerimaanPajak.toLocaleString('id-ID')
-                          : '-'}
-                      </span>
-                    </div>
+                  <td className="border border-black py-1.5 px-2 text-right font-mono whitespace-nowrap bg-[#ffff00]">
+                    {group.totalPenerimaanPajak > 0
+                      ? formatRupiah(group.totalPenerimaanPajak, false)
+                      : '-'}
                   </td>
-                  <td className="border border-black py-1.5 px-2 font-mono whitespace-nowrap">
-                    <div className="flex items-center justify-between gap-1">
-                      <span>Rp</span>
-                      <span>
-                        {group.totalPengeluaranPajak > 0
-                          ? group.totalPengeluaranPajak.toLocaleString('id-ID')
-                          : '-'}
-                      </span>
-                    </div>
+                  <td className="border border-black py-1.5 px-2 text-right font-mono whitespace-nowrap bg-[#ffff00]">
+                    {group.totalPengeluaranPajak > 0
+                      ? formatRupiah(group.totalPengeluaranPajak, false)
+                      : '-'}
                   </td>
-                  <td className="border border-black py-1.5 px-2 font-mono whitespace-nowrap">
-                    <div className="flex items-center justify-between gap-1">
-                      <span>Rp</span>
-                      <span>
-                        {group.saldoAkhirPajak > 0
-                          ? group.saldoAkhirPajak.toLocaleString('id-ID')
-                          : '-'}
-                      </span>
-                    </div>
+                  <td className="border border-black py-1.5 px-2 text-right font-mono whitespace-nowrap bg-[#c6efce]">
+                    {group.saldoAkhirPajak > 0
+                      ? formatRupiah(group.saldoAkhirPajak, false)
+                      : '-'}
                   </td>
                   <td className="border border-black py-1.5 px-1 print:hidden bg-slate-100"></td>
+                </tr>
+
+                {/* Footer Baris 2: Saldo pajak belum disetor (Penerimaan - Pengeluaran) */}
+                <tr className="font-bold text-black">
+                  <td className="border border-black py-1.5 px-1 print:hidden bg-[#ffff00]"></td>
+                  <td
+                    colSpan={7}
+                    className="border border-black py-1.5 px-3 text-center font-bold bg-[#ffff00]"
+                  >
+                    Saldo pajak belum disetor (Penerimaan - Pengeluaran)
+                  </td>
+                  <td
+                    colSpan={2}
+                    className="border border-black py-1.5 px-2 text-right font-mono whitespace-nowrap bg-[#c6efce]"
+                  >
+                    {group.saldoAkhirPajak > 0
+                      ? formatRupiah(group.saldoAkhirPajak, false)
+                      : '-'}
+                  </td>
+                  <td className="border-none bg-white"></td>
+                  <td className="border-none print:hidden bg-white"></td>
                 </tr>
               </tbody>
             </table>
           </div>
 
-          {/* Monthly Closing Statement */}
-          <div className="mt-4 text-xs sm:text-[12px] print:text-[10px] text-black space-y-1 border-t border-slate-400 pt-3">
-            <p>
-              Pada hari ini : <span className="font-bold">{group.tanggalTutupBuku}</span> Buku Pembantu Pajak ditutup dengan posisi saldo kas pajak sebesar : <span className="font-bold">Rp {group.saldoAkhirPajak.toLocaleString('id-ID')}</span>
-            </p>
-            <p className="italic">
-              (Terbilang : {group.saldoAkhirPajak === 0 ? 'Nihil' : terbilangRupiah(group.saldoAkhirPajak)})
-            </p>
-          </div>
-
-          {/* 3 Signatures Block: Kepala Sekolah, Ketua P2SP, Bendahara */}
-          <div className="mt-8 pt-4 text-xs sm:text-[13px] print:text-[11px] break-inside-avoid page-break-inside-avoid text-black">
+          {/* 3 Signatures Block Format Resmi Dinas */}
+          <div className="mt-8 pt-2 text-xs sm:text-[12.5px] print:text-[10.5px] break-inside-avoid page-break-inside-avoid text-black">
+            <div className="text-center mb-3 space-y-0.5">
+              <p className="font-bold text-black">
+                {profile.tempatPelunasan || profile.kabupaten || '____'}, {group.tanggalTutupBuku}
+              </p>
+              <p className="font-bold text-black">Mengetahui,</p>
+            </div>
             <div className="grid grid-cols-3 gap-4 text-center">
               {/* Pihak 1: Kepala Sekolah */}
               <div>
-                <p className="font-semibold text-black">Mengetahui,</p>
                 <p className="font-bold text-black mb-16">
                   Kepala {profile.namaSekolah || 'Sekolah'}
                 </p>
@@ -1609,20 +1667,15 @@ export const BkuPajakView: React.FC = () => {
 
               {/* Pihak 2: Ketua P2SP */}
               <div>
-                <p className="font-semibold text-transparent select-none">.</p>
                 <p className="font-bold text-black mb-16">Ketua P2SP</p>
                 <p className="font-bold underline uppercase text-black leading-tight">
                   {profile.namaKetuaP2S || profile.namaPanitia || '....................................'}
                 </p>
-                <p className="text-black font-medium">-</p>
+                <p className="text-black font-medium">&nbsp;</p>
               </div>
 
               {/* Pihak 3: Bendahara */}
               <div>
-                <p className="font-semibold text-black">
-                  {profile.tempatPelunasan || profile.kabupaten || 'Palasa'},{' '}
-                  {group.tanggalTutupBuku}
-                </p>
                 <p className="font-bold text-black mb-16">Bendahara</p>
                 <p className="font-bold underline uppercase text-black leading-tight">
                   {profile.namaBendahara}
@@ -2273,13 +2326,90 @@ export const BkuPajakView: React.FC = () => {
                 </div>
               </div>
 
+              {/* Metadata Pajak Dinas (10 Kolom) */}
+              <div className="grid grid-cols-2 gap-3 pt-1 border-t border-slate-100">
+                <div>
+                  <label className="block font-bold text-purple-950 mb-1">
+                    Jenis Bukti Pajak
+                  </label>
+                  <select
+                    value={editingRow.jenisBuktiPajak || ''}
+                    onChange={(e) =>
+                      setEditingRow({
+                        ...editingRow,
+                        jenisBuktiPajak: (e.target.value || undefined) as
+                          | JenisBuktiPajak
+                          | undefined,
+                      })
+                    }
+                    className="w-full border-2 border-purple-900/30 rounded-xl px-2.5 py-2 font-bold bg-white cursor-pointer"
+                  >
+                    <option value="">Otomatis</option>
+                    <option value="Bukti Pungut">Bukti Pungut</option>
+                    <option value="Bukti Potong">Bukti Potong</option>
+                    <option value="Faktur Pajak">Faktur Pajak</option>
+                    <option value="NTPN">NTPN</option>
+                    <option value="NTPD">NTPD</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-bold text-purple-950 mb-1">
+                    Jenis Pajak
+                  </label>
+                  <input
+                    type="text"
+                    value={editingRow.jenisPajak || ''}
+                    onChange={(e) =>
+                      setEditingRow({ ...editingRow, jenisPajak: e.target.value })
+                    }
+                    placeholder="PPN / PPH 22 / PPH 21 / PPH 4 / Pajak Daerah"
+                    className="w-full border-2 border-purple-900/30 rounded-xl px-3 py-2 font-bold"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-purple-950 mb-1">
+                    Nomor Bukti Pajak / NTPN
+                  </label>
+                  <input
+                    type="text"
+                    value={editingRow.nomorBuktiPajak || ''}
+                    onChange={(e) =>
+                      setEditingRow({ ...editingRow, nomorBuktiPajak: e.target.value })
+                    }
+                    placeholder="Faktur / BPU / BP21 / NTPN"
+                    className="w-full border-2 border-purple-900/30 rounded-xl px-3 py-2 font-mono font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-purple-950 mb-1">
+                    Sumber Kas (Bank / Tunai)
+                  </label>
+                  <select
+                    value={editingRow.metodeSumber || 'TUNAI'}
+                    onChange={(e) =>
+                      setEditingRow({
+                        ...editingRow,
+                        metodeSumber: e.target.value as 'BANK' | 'TUNAI',
+                      })
+                    }
+                    className="w-full border-2 border-purple-900/30 rounded-xl px-2.5 py-2 font-bold bg-white cursor-pointer"
+                  >
+                    <option value="TUNAI">Kas Tunai</option>
+                    <option value="BANK">Buku Bank</option>
+                  </select>
+                </div>
+              </div>
+
               <label className="flex items-center gap-2 pt-1 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={
                     editingRow.isTaxRow !== undefined
                       ? editingRow.isTaxRow
-                      : /^(diterima|dibayarkan|dipungut|disetor|ppn|pph)/i.test(
+                      : /^(diterima|dibayarkan|dipungut|disetor|pungutan|potongan|setor|ppn|pph)/i.test(
                           editingRow.uraian.trim()
                         )
                   }
@@ -2306,6 +2436,102 @@ export const BkuPajakView: React.FC = () => {
                   className="px-5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-purple-950 font-black shadow-md cursor-pointer"
                 >
                   Simpan Perubahan
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal 1-Klik Catat Penyetoran Pajak (BPN / BPD) */}
+      {setorTargetRow && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border-2 border-emerald-500 text-slate-900">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200 mb-4">
+              <h3 className="text-base font-black text-emerald-800 flex items-center gap-2">
+                <Send className="w-4 h-4" />
+                <span>Catat Penyetoran Pajak (BPN / BPD)</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setSetorTargetRow(null)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3 mb-4 text-xs space-y-1">
+              <p className="font-bold text-emerald-950">{setorTargetRow.uraian}</p>
+              <div className="flex items-center justify-between text-emerald-800 font-mono">
+                <span>Jenis: {setorTargetRow.jenisPajakDisplay}</span>
+                <span className="font-black">
+                  Rp {setorTargetRow.penerimaan.toLocaleString('id-ID')}
+                </span>
+              </div>
+            </div>
+
+            <form onSubmit={handleSubmitSetorPajak} className="space-y-3.5 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-purple-950 mb-1">
+                    Tanggal Setor (DD/MM/YYYY)
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={setorTanggal}
+                    onChange={(e) => setSetorTanggal(e.target.value)}
+                    placeholder="03/08/2026"
+                    className="w-full border-2 border-emerald-500/40 rounded-xl px-3 py-2 font-mono font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="block font-bold text-purple-950 mb-1">
+                    No. Bukti Setor (BPN / BPD)
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={setorNomorBukti}
+                    onChange={(e) => setSetorNomorBukti(e.target.value)}
+                    placeholder="BPN-08-001"
+                    className="w-full border-2 border-emerald-500/40 rounded-xl px-3 py-2 font-mono font-bold"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-bold text-purple-950 mb-1">
+                  Nomor NTPN / NTPD (Opsional, bisa diisi nanti)
+                </label>
+                <input
+                  type="text"
+                  value={setorNomorNtpn}
+                  onChange={(e) => setSetorNomorNtpn(e.target.value)}
+                  placeholder="Contoh: 3A37DFE702393E0F"
+                  className="w-full border-2 border-emerald-500/40 rounded-xl px-3 py-2 font-mono font-bold"
+                />
+              </div>
+
+              <p className="text-[11px] text-slate-600 leading-relaxed">
+                Otomatis membuat baris penyetoran di <strong>Buku Pembantu Pajak</strong>, <strong>BKU Umum</strong>, dan <strong>{setorTargetRow.metodeSumber === 'BANK' ? 'Buku Bank' : 'Buku Pembantu Kas Tunai'}</strong> secara sinkron.
+              </p>
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setSetorTargetRow(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-300 font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black shadow-md cursor-pointer flex items-center gap-1.5"
+                >
+                  <Check className="w-4 h-4" />
+                  <span>Simpan Setoran Pajak</span>
                 </button>
               </div>
             </form>

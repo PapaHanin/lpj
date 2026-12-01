@@ -56,7 +56,7 @@ export const HeaderNav: React.FC = () => {
             <div>
               <div className="flex items-center space-x-2">
                 <span className="font-extrabold text-lg tracking-tight text-slate-900">
-                  Ah Beres
+                  LPJ REVITALISASI
                 </span>
                 <span className="bg-emerald-100 text-emerald-800 text-[11px] font-semibold px-2 py-0.5 rounded-full">
                   DAK Fisik Sekolah

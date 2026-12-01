@@ -129,6 +129,19 @@ interface LpjState {
     tx: Omit<Transaction, 'id' | 'createdAt'>,
     options?: { shiftSubsequentBku?: boolean }
   ) => void;
+  addTransactionWithTaxes: (
+    tx: Omit<Transaction, 'id' | 'createdAt'>,
+    taxRows: Omit<PajakRowItem, 'id'>[],
+    options?: { shiftSubsequentBku?: boolean }
+  ) => void;
+  markTaxRowAsPaid: (
+    pajakRowId: string,
+    params: {
+      tanggalSetor: string;
+      nomorBuktiSetor: string;
+      nomorNtpn: string;
+    }
+  ) => void;
   updateTransaction: (
     id: string,
     tx: Partial<Transaction>,
@@ -511,6 +524,147 @@ export const useLpjStore = create<LpjState>()(
           };
         }),
 
+      addTransactionWithTaxes: (newTxData, taxRowsToAdd, options) =>
+        set((state) => {
+          const isSp2d = isTarikTunaiOrSp2d(newTxData);
+          const nominal =
+            newTxData.penerimaan > 0
+              ? newTxData.penerimaan
+              : newTxData.pengeluaran > 0
+              ? newTxData.pengeluaran
+              : 0;
+
+          const normalizedTxData = isSp2d
+            ? {
+                ...newTxData,
+                metode: 'TARIK_TUNAI' as const,
+                jenis: 'PENERIMAAN' as const,
+                jenisBiaya: undefined,
+                penerimaan: nominal,
+                pengeluaran: nominal,
+              }
+            : newTxData;
+
+          const newTxId = `tx-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
+          const newTx: Transaction = {
+            ...normalizedTxData,
+            id: newTxId,
+            createdAt: new Date().toISOString(),
+          };
+
+          let currentTxs = [...state.transactions];
+
+          if (options?.shiftSubsequentBku && newTx.nomorBukti) {
+            const parsed = parseBkuNumber(newTx.nomorBukti);
+            if (parsed) {
+              const targetNum = parsed.num;
+              const prefix = parsed.prefix || 'KW-';
+              const padLength = Math.max(parsed.padLength, 3);
+
+              currentTxs = currentTxs.map((t) => {
+                const p = parseBkuNumber(t.nomorBukti || '');
+                if (p && p.num >= targetNum) {
+                  const nextNum = p.num + 1;
+                  const newNo = formatBkuNumber(
+                    nextNum,
+                    p.prefix || prefix,
+                    Math.max(p.padLength, padLength),
+                    p.suffix
+                  );
+                  return { ...t, nomorBukti: newNo };
+                }
+                return t;
+              });
+            }
+          }
+
+          const allTxs = sortTransactionsChronologically([...currentTxs, newTx]);
+
+          const appendedTaxRows: PajakRowItem[] = (taxRowsToAdd || []).map((tr, i) => ({
+            ...tr,
+            id: `pjk-${Date.now()}-${i}-${Math.random().toString(36).substring(2, 6)}`,
+            tanggal: formatToSlashDate(tr.tanggal),
+            linkedTxId: tr.linkedTxId || newTxId,
+            metodeSumber:
+              tr.metodeSumber || (normalizedTxData.metode === 'BANK' ? 'BANK' : 'TUNAI'),
+          }));
+
+          return {
+            transactions: allTxs,
+            pajakRows:
+              appendedTaxRows.length > 0
+                ? [...state.pajakRows, ...appendedTaxRows]
+                : state.pajakRows,
+            isTransactionModalOpen: false,
+            transactionToEdit: null,
+          };
+        }),
+
+      markTaxRowAsPaid: (pajakRowId, { tanggalSetor, nomorBuktiSetor, nomorNtpn }) =>
+        set((state) => {
+          const sourceRow = state.pajakRows.find((r) => r.id === pajakRowId);
+          if (!sourceRow || sourceRow.penerimaan <= 0) return state;
+
+          const cleanDate = formatToSlashDate(tanggalSetor);
+          const jp = (sourceRow.jenisPajak || '').toUpperCase();
+          const isDaerah =
+            jp.includes('DAERAH') ||
+            jp.includes('PBJT') ||
+            sourceRow.uraian.toLowerCase().includes('pbjt') ||
+            sourceRow.uraian.toLowerCase().includes('pajak daerah') ||
+            nomorBuktiSetor.toUpperCase().startsWith('BPD');
+
+          // Susun uraian setor format Dinas dari uraian pungutan/potongan
+          let setorUraian = sourceRow.uraian
+            .replace(/^pungutan\s+/i, 'Setor ')
+            .replace(/^potongan\s+/i, 'Setor ')
+            .replace(/^diterima\s+/i, 'Setor ')
+            .replace(/\s*\(memiliki SKA\)/i, '')
+            .replace(/\s*\(non-SKA\)/i, '')
+            .replace(/\s*\(5%\s*x\s*50%[^)]*\)/i, '')
+            .replace(/\s*11%\s*(?:x\s*Rp[\d.]+\s*)?/i, ' ')
+            .replace(/\s*\(1,5%\)\s*/i, ' ')
+            .replace(/\s*1,5%\s*(?:x\s*Rp[\d.]+\s*)?/i, ' ')
+            .replace(/\s*3,5%\s*(?:x\s*Rp[\d.]+\s*)?/i, ' ')
+            .replace(/\s*4%\s*(?:x\s*Rp[\d.]+\s*)?/i, ' ')
+            .replace(/\s{2,}/g, ' ')
+            .trim();
+
+          if (!/^setor\s/i.test(setorUraian)) {
+            setorUraian = `Setor ${setorUraian}`;
+          }
+
+          const updatedRows = state.pajakRows.map((r) =>
+            r.id === pajakRowId
+              ? {
+                  ...r,
+                  statusSetor: 'SUDAH' as const,
+                  keteranganSetor: undefined,
+                }
+              : r
+          );
+
+          const setorRow: PajakRowItem = {
+            id: `pjk-setor-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+            tanggal: cleanDate,
+            nomorBukti: nomorBuktiSetor.trim() || (isDaerah ? 'BPD-001' : 'BPN-001'),
+            uraian: setorUraian,
+            penerimaan: 0,
+            pengeluaran: sourceRow.penerimaan,
+            isTaxRow: true,
+            jenisPajak: sourceRow.jenisPajak,
+            jenisBuktiPajak: isDaerah ? 'NTPD' : 'NTPN',
+            nomorBuktiPajak: nomorNtpn.trim() || '-',
+            statusSetor: 'SUDAH',
+            linkedTxId: sourceRow.linkedTxId,
+            metodeSumber: sourceRow.metodeSumber,
+          };
+
+          return {
+            pajakRows: [...updatedRows, setorRow],
+          };
+        }),
+
       updateTransaction: (id, updatedData, options) =>
         set((state) => {
           const isSp2d = isTarikTunaiOrSp2d(updatedData);
@@ -573,6 +727,7 @@ export const useLpjStore = create<LpjState>()(
       deleteTransaction: (id) =>
         set((state) => ({
           transactions: state.transactions.filter((tx) => tx.id !== id),
+          pajakRows: state.pajakRows.filter((r) => r.linkedTxId !== id),
           selectedTransactionIdForKwitansi:
             state.selectedTransactionIdForKwitansi === id
               ? state.transactions.find((tx) => tx.id !== id)?.id || null
@@ -589,6 +744,7 @@ export const useLpjStore = create<LpjState>()(
 
           return {
             transactions: remaining,
+            pajakRows: state.pajakRows.filter((r) => !r.linkedTxId || !idSet.has(r.linkedTxId)),
             selectedTransactionIdForKwitansi: nextSelectedKwitansi,
           };
         }),

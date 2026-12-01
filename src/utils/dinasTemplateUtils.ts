@@ -1,0 +1,871 @@
+import {
+  DinasTemplateKategori,
+  PajakRowItem,
+  SubItem,
+  Transaction,
+  TransactionJenis,
+  TransactionMetode,
+} from '../types';
+import {
+  BULAN_LIST,
+  extractMonthAndYear,
+  formatToShortSlashDate,
+  formatToSlashDate,
+} from './dateUtils';
+
+export type DinasBuktiPrefix = 'TF' | 'CEK' | 'KW' | 'NT' | 'SPL' | 'BPN' | 'BPD';
+
+export interface DinasTemplateDefinition {
+  id: DinasTemplateKategori;
+  label: string;
+  shortLabel: string;
+  prefix: DinasBuktiPrefix | '';
+  defaultMetode: TransactionMetode;
+  defaultJenis: TransactionJenis;
+  badge: string;
+  description: string;
+}
+
+export const DINAS_TEMPLATES: DinasTemplateDefinition[] = [
+  {
+    id: 'belanja_material_pajak',
+    label: 'Belanja Material / Alat (> Rp2 Jt)',
+    shortLabel: 'Material > 2Jt',
+    prefix: 'KW',
+    defaultMetode: 'BANK',
+    defaultJenis: 'PENGELUARAN',
+    badge: 'PPN 11% + PPh 22',
+    description: 'Otomatis hitung DPP, PPN 11%, PPh 22 (1,5%) & baris setor BPN.',
+  },
+  {
+    id: 'konsumsi_rapat',
+    label: 'Konsumsi Rapat (PBJT 10%)',
+    shortLabel: 'Konsumsi PBJT',
+    prefix: 'KW',
+    defaultMetode: 'TUNAI',
+    defaultJenis: 'PENGELUARAN',
+    badge: 'Pajak Daerah 10%',
+    description: 'Otomatis rangkai uraian DPP + PBJT 10%, pungutan & setor BPD.',
+  },
+  {
+    id: 'jasa_perencana',
+    label: 'Jasa Perencana / Pengawas',
+    shortLabel: 'Jasa Konstruksi',
+    prefix: 'KW',
+    defaultMetode: 'BANK',
+    defaultJenis: 'PENGELUARAN',
+    badge: 'PPh 4(2) 3,5%/4%',
+    description: 'Otomatis potong PPh Pasal 4 ayat (2) (SKA 3,5% / Non-SKA 4%).',
+  },
+  {
+    id: 'upah_tukang_periode',
+    label: 'Upah Tukang / Kepala Tukang (Periode)',
+    shortLabel: 'Upah Periode',
+    prefix: 'KW',
+    defaultMetode: 'TUNAI',
+    defaultJenis: 'PENGELUARAN',
+    badge: 'PPh 21 (2,5% / 0%)',
+    description: 'Otomatis tulis (hari x upah) & opsi potongan PPh 21 (5% x 50%).',
+  },
+  {
+    id: 'upah_harian',
+    label: 'Upah Pekerja Harian (≤ Rp450rb)',
+    shortLabel: 'Upah Harian 0%',
+    prefix: 'KW',
+    defaultMetode: 'TUNAI',
+    defaultJenis: 'PENGELUARAN',
+    badge: 'PPh 21 0% (Nihil)',
+    description: 'Otomatis tulis upah harian + opsi catatan nihil 0% di Buku Pajak.',
+  },
+  {
+    id: 'belanja_siplah',
+    label: 'Belanja via SIPLah',
+    shortLabel: 'SIPLah (SPL)',
+    prefix: 'SPL',
+    defaultMetode: 'BANK',
+    defaultJenis: 'PENGELUARAN',
+    badge: 'Bebas Pungut',
+    description: 'Kode SPL & akhiran "(tidak dipungut pajak oleh sekolah)".',
+  },
+  {
+    id: 'nota_kecil',
+    label: 'Nota Belanja Kecil (< Rp2 Jt)',
+    shortLabel: 'Nota < 2Jt (NT)',
+    prefix: 'NT',
+    defaultMetode: 'TUNAI',
+    defaultJenis: 'PENGELUARAN',
+    badge: 'Bebas PPN/PPh 22',
+    description: 'Kode NT & akhiran "(DPP di bawah Rp2.000.000, tidak dipungut PPN/PPh 22)".',
+  },
+  {
+    id: 'tarik_tunai',
+    label: 'Tarik Tunai Bank ke Kas Tunai',
+    shortLabel: 'Tarik Tunai (CEK)',
+    prefix: 'CEK',
+    defaultMetode: 'TARIK_TUNAI',
+    defaultJenis: 'PENERIMAAN',
+    badge: 'Mutasi 2 Baris',
+    description: 'Kode CEK, otomatis keluar dari Bank & masuk ke Kas Tunai.',
+  },
+  {
+    id: 'dana_bantuan',
+    label: 'Penerimaan Dana Bantuan (TF)',
+    shortLabel: 'Dana Masuk (TF)',
+    prefix: 'TF',
+    defaultMetode: 'BANK',
+    defaultJenis: 'PENERIMAAN',
+    badge: 'Penerimaan Bank',
+    description: 'Kode TF, otomatis rangkai uraian tahap & persentase pagu.',
+  },
+  {
+    id: 'manual',
+    label: 'Mode Manual / Bebas',
+    shortLabel: 'Manual Bebas',
+    prefix: 'KW',
+    defaultMetode: 'TUNAI',
+    defaultJenis: 'PENGELUARAN',
+    badge: 'Ketik Sendiri',
+    description: 'Ketik uraian & nomor bukti secara bebas seperti biasa.',
+  },
+];
+
+function getMonthTwoDigitAndYearTwoDigit(tanggal: string): { mm: string; yy: string } {
+  const my = extractMonthAndYear(tanggal);
+  if (my) {
+    const idx = BULAN_LIST.findIndex((m) => m.toLowerCase() === my.month.toLowerCase());
+    const mm = String(idx >= 0 ? idx + 1 : 7).padStart(2, '0');
+    const yy = String(my.year).slice(-2);
+    return { mm, yy };
+  }
+  const now = new Date();
+  return {
+    mm: String(now.getMonth() + 1).padStart(2, '0'),
+    yy: String(now.getFullYear()).slice(-2),
+  };
+}
+
+/**
+ * Menghasilkan nomor bukti otomatis format Dinas: [PREFIX]-[MM]-[NNN]
+ * Contoh: KW-07-001, TF-07-001, CEK-07-001, SPL-07-001, NT-07-001, BPN-07-001, BPD-07-001
+ */
+export function getNextDinasBuktiNumber(
+  prefix: DinasBuktiPrefix,
+  tanggal: string,
+  transactions: Transaction[],
+  pajakRows: PajakRowItem[] = [],
+  offset: number = 0
+): string {
+  const { mm } = getMonthTwoDigitAndYearTwoDigit(tanggal);
+  const regex = new RegExp(`^${prefix}-${mm}-(\\d+)$`, 'i');
+  const legacyRegex = new RegExp(`^${prefix}-(\\d+)$`, 'i');
+
+  let maxNum = 0;
+  const checkStr = (no?: string, rowDate?: string) => {
+    if (!no) return;
+    const trimmed = no.trim();
+    const m = trimmed.match(regex);
+    if (m) {
+      const n = parseInt(m[1], 10);
+      if (n > maxNum) maxNum = n;
+      return;
+    }
+    // Juga cek jika bulan cocok tapi format lama (misal KW-008)
+    if (rowDate) {
+      const { mm: rowMm } = getMonthTwoDigitAndYearTwoDigit(rowDate);
+      if (rowMm === mm) {
+        const lm = trimmed.match(legacyRegex);
+        if (lm) {
+          const n = parseInt(lm[1], 10);
+          if (n > maxNum) maxNum = n;
+        }
+      }
+    }
+  };
+
+  transactions.forEach((t) => checkStr(t.nomorBukti, t.tanggal));
+  pajakRows.forEach((r) => checkStr(r.nomorBukti, r.tanggal));
+
+  return `${prefix}-${mm}-${String(maxNum + 1 + offset).padStart(3, '0')}`;
+}
+
+/**
+ * Menghasilkan nomor dokumen pajak otomatis format Dinas:
+ * - PBJT-2607-0001
+ * - BPU-2607-0001
+ * - BP21-2607-0001
+ * - 040026000000700001 (Faktur Pajak)
+ */
+export function getNextTaxDocNumber(
+  docType: 'PBJT' | 'BPU' | 'BP21' | 'FAKTUR',
+  tanggal: string,
+  pajakRows: PajakRowItem[] = [],
+  offset: number = 0
+): string {
+  const { mm, yy } = getMonthTwoDigitAndYearTwoDigit(tanggal);
+  const yymm = `${yy}${mm}`;
+
+  if (docType === 'FAKTUR') {
+    const monthNum = parseInt(mm, 10);
+    const prefix = `0400${yy}000000${monthNum}`;
+    let maxSeq = 0;
+    pajakRows.forEach((r) => {
+      if (r.nomorBuktiPajak && r.nomorBuktiPajak.startsWith(prefix)) {
+        const tail = r.nomorBuktiPajak.slice(prefix.length);
+        const n = parseInt(tail, 10);
+        if (!isNaN(n) && n > maxSeq) maxSeq = n;
+      }
+    });
+    return `${prefix}${String(maxSeq + 1 + offset).padStart(5, '0')}`;
+  }
+
+  const regex = new RegExp(`^${docType}-${yymm}-(\\d+)$`, 'i');
+  let maxSeq = 0;
+  pajakRows.forEach((r) => {
+    const m = (r.nomorBuktiPajak || '').trim().match(regex);
+    if (m) {
+      const n = parseInt(m[1], 10);
+      if (n > maxSeq) maxSeq = n;
+    }
+  });
+  return `${docType}-${yymm}-${String(maxSeq + 1 + offset).padStart(4, '0')}`;
+}
+
+export function formatRpDot(n: number): string {
+  return `Rp${Math.round(n || 0).toLocaleString('id-ID')}`;
+}
+
+/**
+ * Menyesuaikan huruf item rincian nota agar natural seperti format Dinas:
+ * Singkatan huruf kapital (ATK, PVC, LED, SNI, AC) dipertahankan, kata biasa menjadi huruf kecil.
+ */
+function formatItemNameForDinasSentence(rawName: string): string {
+  const cleaned = rawName.trim().replace(/\s+/g, ' ');
+  if (!cleaned) return '';
+  return cleaned
+    .split(' ')
+    .map((word) => {
+      if (/^[A-Z0-9]{2,6}$/.test(word) && /[A-Z]/.test(word)) {
+        return word;
+      }
+      return word.toLowerCase();
+    })
+    .join(' ');
+}
+
+/**
+ * Opsi B: Menggabungkan SELURUH nama barang dari rincian nota (subItems) tanpa disingkat "dll".
+ * Contoh:
+ * - 1 item: "semen"
+ * - 2 item: "besi beton dan kawat bendrat"
+ * - 3+ item: "semen, pasir, dan batu"
+ */
+export function formatSubItemsForDinasUraian(subItems?: SubItem[]): string {
+  if (!subItems || subItems.length === 0) return '';
+  const seen = new Set<string>();
+  const names: string[] = [];
+
+  subItems.forEach((item) => {
+    const formatted = formatItemNameForDinasSentence(item.nama || '');
+    if (!formatted) return;
+    const key = formatted.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      names.push(formatted);
+    }
+  });
+
+  if (names.length === 0) return '';
+  if (names.length === 1) return names[0];
+  if (names.length === 2) return `${names[0]} dan ${names[1]}`;
+  return `${names.slice(0, -1).join(', ')}, dan ${names[names.length - 1]}`;
+}
+
+/**
+ * Menggabungkan judul singkat (jika diisi) + rincian nota (Opsi B):
+ * - Jika judul singkat kosong & rincian ada -> "semen, pasir, dan batu"
+ * - Jika judul singkat diisi (misal "alat kerja") & rincian ada -> "alat kerja (sekop, gerobak, dan ember)"
+ * - Jika rincian kosong -> pakai judul singkat apa adanya
+ */
+export function resolveDinasItemLabel(manualLabel: string, subItems?: SubItem[]): string {
+  const manual = (manualLabel || '').trim();
+  const subText = formatSubItemsForDinasUraian(subItems);
+
+  if (!manual && subText) return subText;
+  if (manual && subText) {
+    if (manual.includes('(') || manual.toLowerCase() === subText.toLowerCase()) {
+      return manual;
+    }
+    return `${manual} (${subText})`;
+  }
+  return manual;
+}
+
+/**
+ * Menyusun uraian ringkas format Dinas untuk Mode Manual / BKU Tunai
+ * dari Rincian Barang Nota (Opsi B) + Nama Toko / Penerima.
+ */
+export function buildManualDinasUraianFromRincian(params: {
+  subItems?: SubItem[];
+  penerima?: string;
+  nominal?: number;
+  jenis?: TransactionJenis;
+}): string {
+  const itemsText = formatSubItemsForDinasUraian(params.subItems);
+  const toko = (params.penerima || '').trim();
+  const nominal = Math.round(params.nominal || 0);
+  if (!itemsText && !toko) return '';
+
+  const baseBarang = itemsText ? `Pembelian ${itemsText}` : 'Pembelian barang';
+  const withToko = toko ? `${baseBarang} - ${toko}` : baseBarang;
+
+  if (params.jenis !== 'PENERIMAAN' && nominal > 0 && nominal < 2000000) {
+    return `${withToko} (DPP di bawah Rp2.000.000, tidak dipungut PPN/PPh 22)`;
+  }
+  return withToko;
+}
+
+export interface DinasTemplateFormInput {
+  kategori: DinasTemplateKategori;
+  tanggal: string; // DD/MM/YYYY
+  nomorBukti: string;
+  metode: TransactionMetode;
+  // Short fields
+  barangAtauKegiatan: string; // e.g. "semen, pasir, dan batu" / "rapat sosialisasi dan pembentukan P2SP"
+  namaTokoAtauPenerima: string; // e.g. "TB Maju Jaya" / "RM Sederhana" / "Ir. Budi Santoso" / "Slamet"
+  nominalTotal: number; // Total bruto yang dibayar (atau upah total)
+  subItems?: SubItem[]; // Rincian barang nota (otomatis masuk ke uraian - Opsi B)
+  // Dana bantuan
+  tahapBantuan?: string; // e.g. "Tahap I"
+  persenTahap?: string; // e.g. "70%"
+  paguTotal?: number; // e.g. 600000000
+  // Jasa konstruksi
+  punyaSka?: boolean; // true = 3.5%, false = 4%
+  // Upah
+  jabatanPekerja?: 'pekerja harian' | 'tukang' | 'kepala tukang' | string;
+  periodeUpah?: string; // e.g. "periode 20-31 Juli 2026"
+  jumlahHari?: number;
+  upahPerHari?: number;
+  potongPph21Upah?: boolean; // untuk tukang periode (2.5%)
+  catatNihilDiBukuPajak?: boolean; // untuk pekerja harian (0%)
+  // Pajak & Setor
+  kenakanPajak?: boolean;
+  statusSetor?: 'SUDAH' | 'BELUM';
+  tanggalSetor?: string; // DD/MM/YYYY
+  nomorNtpn1?: string;
+  nomorNtpn2?: string;
+  nomorFakturPajak?: string;
+}
+
+export interface DinasTemplateOutput {
+  uraian: string;
+  nomorBukti: string;
+  metode: TransactionMetode;
+  jenis: TransactionJenis;
+  jenisBiaya?: string;
+  penerimaan: number;
+  pengeluaran: number;
+  penerima: string;
+  dpp: number;
+  taxRows: Omit<PajakRowItem, 'id'>[];
+}
+
+export function buildDinasTemplateOutput(
+  input: DinasTemplateFormInput,
+  transactions: Transaction[],
+  pajakRows: PajakRowItem[]
+): DinasTemplateOutput {
+  const tglFull = formatToSlashDate(input.tanggal);
+  const tglShort = formatToShortSlashDate(input.tanggal);
+  const tglSetorFull = formatToSlashDate(input.tanggalSetor || input.tanggal);
+  const isSudahSetor = input.statusSetor !== 'BELUM';
+  const metodeSumber: 'BANK' | 'TUNAI' = input.metode === 'BANK' ? 'BANK' : 'TUNAI';
+
+  const barang = resolveDinasItemLabel(input.barangAtauKegiatan || '', input.subItems);
+  const toko = (input.namaTokoAtauPenerima || '').trim();
+  const nominal = Math.round(input.nominalTotal || 0);
+
+  switch (input.kategori) {
+    case 'dana_bantuan': {
+      const tahap = (input.tahapBantuan || 'Tahap I').trim();
+      const persen = (input.persenTahap || '70%').trim();
+      const pagu = input.paguTotal || 0;
+      const paguPart = pagu > 0 ? ` (${persen} x ${formatRpDot(pagu)})` : '';
+      return {
+        uraian: `Penerimaan dana bantuan pemerintah Revitalisasi SD ${tahap}${paguPart}`,
+        nomorBukti:
+          input.nomorBukti || getNextDinasBuktiNumber('TF', tglFull, transactions, pajakRows),
+        metode: 'BANK',
+        jenis: 'PENERIMAAN',
+        penerimaan: nominal,
+        pengeluaran: 0,
+        penerima: toko || 'KAS DAERAH / KEMENDIKBUD',
+        dpp: nominal,
+        taxRows: [],
+      };
+    }
+
+    case 'tarik_tunai': {
+      return {
+        uraian: 'Penarikan tunai dari rekening bank untuk kas tunai',
+        nomorBukti:
+          input.nomorBukti || getNextDinasBuktiNumber('CEK', tglFull, transactions, pajakRows),
+        metode: 'TARIK_TUNAI',
+        jenis: 'PENERIMAAN',
+        penerimaan: nominal,
+        pengeluaran: nominal,
+        penerima: toko || 'Bendahara Sekolah',
+        dpp: nominal,
+        taxRows: [],
+      };
+    }
+
+    case 'belanja_siplah': {
+      const siplahTokoSuffix = toko ? ` - ${toko}` : '';
+      return {
+        uraian: `Pembelian ${barang || 'barang/ATK'}${siplahTokoSuffix} melalui SIPLAH (tidak dipungut pajak oleh sekolah)`,
+        nomorBukti:
+          input.nomorBukti || getNextDinasBuktiNumber('SPL', tglFull, transactions, pajakRows),
+        metode: input.metode === 'TUNAI' ? 'TUNAI' : 'BANK',
+        jenis: 'PENGELUARAN',
+        jenisBiaya: 'Operasional',
+        penerimaan: 0,
+        pengeluaran: nominal,
+        penerima: toko || 'Penyedia SIPLah',
+        dpp: nominal,
+        taxRows: [],
+      };
+    }
+
+    case 'nota_kecil': {
+      const ntTokoSuffix = toko ? ` - ${toko}` : '';
+      const ntPrefix = barang
+        ? /^pembelian|^penjilidan|^fotokopi|^cetak/i.test(barang)
+          ? barang
+          : `Pembelian ${barang}`
+        : 'Belanja operasional';
+      return {
+        uraian: `${ntPrefix}${ntTokoSuffix} (DPP di bawah Rp2.000.000, tidak dipungut PPN/PPh 22)`,
+        nomorBukti:
+          input.nomorBukti || getNextDinasBuktiNumber('NT', tglFull, transactions, pajakRows),
+        metode: metodeSumber,
+        jenis: 'PENGELUARAN',
+        jenisBiaya: 'Operasional',
+        penerimaan: 0,
+        pengeluaran: nominal,
+        penerima: toko || 'Toko / Penyedia',
+        dpp: nominal,
+        taxRows: [],
+      };
+    }
+
+    case 'konsumsi_rapat': {
+      const dpp = Math.round((nominal * 100) / 110);
+      const pbjt = nominal - dpp;
+      const noKw =
+        input.nomorBukti || getNextDinasBuktiNumber('KW', tglFull, transactions, pajakRows);
+      const rmSuffix = toko ? ` - ${toko}` : '';
+      const kegiatan = barang || 'rapat sosialisasi dan pembentukan P2SP';
+      const taxRows: Omit<PajakRowItem, 'id'>[] = [];
+
+      if (input.kenakanPajak !== false && pbjt > 0) {
+        const pbjtDocNo = getNextTaxDocNumber('PBJT', tglFull, pajakRows);
+        taxRows.push({
+          tanggal: tglFull,
+          nomorBukti: noKw,
+          uraian: `Pungutan pajak daerah (PBJT makanan dan minuman 10%) atas konsumsi ${kegiatan}${rmSuffix}`,
+          penerimaan: pbjt,
+          pengeluaran: 0,
+          isTaxRow: true,
+          jenisPajak: 'Pajak Daerah',
+          jenisBuktiPajak: 'Bukti Pungut',
+          nomorBuktiPajak: pbjtDocNo,
+          statusSetor: isSudahSetor ? 'SUDAH' : 'BELUM',
+          keteranganSetor: isSudahSetor ? undefined : 'Belum setor',
+          metodeSumber,
+        });
+
+        if (isSudahSetor) {
+          const noBpd = getNextDinasBuktiNumber('BPD', tglSetorFull, transactions, pajakRows);
+          taxRows.push({
+            tanggal: tglSetorFull,
+            nomorBukti: noBpd,
+            uraian: `Setor pajak daerah (PBJT) atas konsumsi ${kegiatan}${rmSuffix}`,
+            penerimaan: 0,
+            pengeluaran: pbjt,
+            isTaxRow: true,
+            jenisPajak: 'Pajak Daerah',
+            jenisBuktiPajak: 'NTPD',
+            nomorBuktiPajak: input.nomorNtpn1?.trim() || '-',
+            statusSetor: 'SUDAH',
+            metodeSumber,
+          });
+        }
+      }
+
+      return {
+        uraian: `Pembelian konsumsi ${kegiatan}${rmSuffix} (DPP ${formatRpDot(dpp)} + PBJT 10%)`,
+        nomorBukti: noKw,
+        metode: metodeSumber,
+        jenis: 'PENGELUARAN',
+        jenisBiaya: 'Operasional',
+        penerimaan: 0,
+        pengeluaran: nominal,
+        penerima: toko || 'Rumah Makan',
+        dpp,
+        taxRows,
+      };
+    }
+
+    case 'jasa_perencana': {
+      const rate = input.punyaSka !== false ? 0.035 : 0.04;
+      const rateLabel = input.punyaSka !== false ? '3,5%' : '4%';
+      const skaNote = input.punyaSka !== false ? ' (memiliki SKA)' : ' (non-SKA)';
+      const pph4 = Math.round(nominal * rate);
+      const noKw =
+        input.nomorBukti || getNextDinasBuktiNumber('KW', tglFull, transactions, pajakRows);
+      const jasa = barang || 'jasa perencana konstruksi';
+      const konsultan = toko || 'Konsultan Perencana';
+      const taxRows: Omit<PajakRowItem, 'id'>[] = [];
+
+      if (input.kenakanPajak !== false && pph4 > 0) {
+        const bpuNo = getNextTaxDocNumber('BPU', tglFull, pajakRows);
+        taxRows.push({
+          tanggal: tglFull,
+          nomorBukti: noKw,
+          uraian: `Potongan PPh 4 ayat (2) ${rateLabel} ${jasa} - ${konsultan}${skaNote}`,
+          penerimaan: pph4,
+          pengeluaran: 0,
+          isTaxRow: true,
+          jenisPajak: 'PPH 4',
+          jenisBuktiPajak: 'Bukti Potong',
+          nomorBuktiPajak: bpuNo,
+          statusSetor: isSudahSetor ? 'SUDAH' : 'BELUM',
+          keteranganSetor: isSudahSetor ? undefined : 'Belum setor',
+          metodeSumber,
+        });
+
+        if (isSudahSetor) {
+          const noBpn = getNextDinasBuktiNumber('BPN', tglSetorFull, transactions, pajakRows);
+          taxRows.push({
+            tanggal: tglSetorFull,
+            nomorBukti: noBpn,
+            uraian: `Setor PPh 4 ayat (2) ${jasa} - ${konsultan}`,
+            penerimaan: 0,
+            pengeluaran: pph4,
+            isTaxRow: true,
+            jenisPajak: 'PPH 4',
+            jenisBuktiPajak: 'NTPN',
+            nomorBuktiPajak: input.nomorNtpn1?.trim() || '-',
+            statusSetor: 'SUDAH',
+            metodeSumber,
+          });
+        }
+      }
+
+      return {
+        uraian: `Pembayaran ${jasa} - ${konsultan} (DPP ${formatRpDot(nominal)})`,
+        nomorBukti: noKw,
+        metode: metodeSumber,
+        jenis: 'PENGELUARAN',
+        jenisBiaya: 'Operasional',
+        penerimaan: 0,
+        pengeluaran: nominal,
+        penerima: konsultan,
+        dpp: nominal,
+        taxRows,
+      };
+    }
+
+    case 'belanja_material_pajak': {
+      const dpp = Math.round((nominal * 100) / 111);
+      const ppn = nominal - dpp;
+      const pph22 = Math.round(dpp * 0.015);
+      const noKw =
+        input.nomorBukti || getNextDinasBuktiNumber('KW', tglFull, transactions, pajakRows);
+      const itemLabel = barang || 'material bangunan';
+      const tokoSuffix = toko ? ` - ${toko}` : '';
+      const taxRows: Omit<PajakRowItem, 'id'>[] = [];
+
+      if (input.kenakanPajak !== false && nominal > 2000000) {
+        const fakturNo =
+          input.nomorFakturPajak?.trim() || getNextTaxDocNumber('FAKTUR', tglFull, pajakRows);
+        const bpuNo = getNextTaxDocNumber('BPU', tglFull, pajakRows);
+
+        taxRows.push({
+          tanggal: tglFull,
+          nomorBukti: noKw,
+          uraian: `Pungutan PPN 11% atas pembelian ${itemLabel}${tokoSuffix}`,
+          penerimaan: ppn,
+          pengeluaran: 0,
+          isTaxRow: true,
+          jenisPajak: 'PPN',
+          jenisBuktiPajak: 'Faktur Pajak',
+          nomorBuktiPajak: fakturNo,
+          statusSetor: isSudahSetor ? 'SUDAH' : 'BELUM',
+          keteranganSetor: isSudahSetor ? undefined : 'Belum setor',
+          metodeSumber,
+        });
+
+        taxRows.push({
+          tanggal: tglFull,
+          nomorBukti: noKw,
+          uraian: `Pungutan PPh 22 (1,5%) atas pembelian ${itemLabel}${tokoSuffix}`,
+          penerimaan: pph22,
+          pengeluaran: 0,
+          isTaxRow: true,
+          jenisPajak: 'PPH 22',
+          jenisBuktiPajak: 'Bukti Pungut',
+          nomorBuktiPajak: bpuNo,
+          statusSetor: isSudahSetor ? 'SUDAH' : 'BELUM',
+          keteranganSetor: isSudahSetor ? undefined : 'Belum setor',
+          metodeSumber,
+        });
+
+        if (isSudahSetor) {
+          const noBpn1 = getNextDinasBuktiNumber('BPN', tglSetorFull, transactions, pajakRows, 0);
+          const noBpn2 = getNextDinasBuktiNumber('BPN', tglSetorFull, transactions, pajakRows, 1);
+
+          taxRows.push({
+            tanggal: tglSetorFull,
+            nomorBukti: noBpn1,
+            uraian: `Setor PPN atas pembelian ${itemLabel}${tokoSuffix}`,
+            penerimaan: 0,
+            pengeluaran: ppn,
+            isTaxRow: true,
+            jenisPajak: 'PPN',
+            jenisBuktiPajak: 'NTPN',
+            nomorBuktiPajak: input.nomorNtpn1?.trim() || '-',
+            statusSetor: 'SUDAH',
+            metodeSumber,
+          });
+
+          taxRows.push({
+            tanggal: tglSetorFull,
+            nomorBukti: noBpn2,
+            uraian: `Setor PPh 22 atas pembelian ${itemLabel}${tokoSuffix}`,
+            penerimaan: 0,
+            pengeluaran: pph22,
+            isTaxRow: true,
+            jenisPajak: 'PPH 22',
+            jenisBuktiPajak: 'NTPN',
+            nomorBuktiPajak: input.nomorNtpn2?.trim() || '-',
+            statusSetor: 'SUDAH',
+            metodeSumber,
+          });
+        }
+      }
+
+      return {
+        uraian:
+          input.kenakanPajak !== false && nominal > 2000000
+            ? `Pembelian ${itemLabel}${tokoSuffix} (DPP ${formatRpDot(dpp)} + PPN 11%)`
+            : `Pembelian ${itemLabel}${tokoSuffix}`,
+        nomorBukti: noKw,
+        metode: metodeSumber,
+        jenis: 'PENGELUARAN',
+        jenisBiaya: 'Bahan',
+        penerimaan: 0,
+        pengeluaran: nominal,
+        penerima: toko || 'Toko Bangunan',
+        dpp,
+        taxRows,
+      };
+    }
+
+    case 'upah_harian': {
+      const nama = toko || 'Pekerja';
+      const hari = Math.max(1, input.jumlahHari || 1);
+      const upahHari = input.upahPerHari || Math.round(nominal / hari);
+      const totalUpah = input.upahPerHari ? hari * upahHari : nominal;
+      const noKw =
+        input.nomorBukti || getNextDinasBuktiNumber('KW', tglFull, transactions, pajakRows);
+      const taxRows: Omit<PajakRowItem, 'id'>[] = [];
+
+      if (input.catatNihilDiBukuPajak) {
+        const bp21No = getNextTaxDocNumber('BP21', tglFull, pajakRows);
+        taxRows.push({
+          tanggal: tglFull,
+          nomorBukti: noKw,
+          uraian: `PPh 21 upah harian ${nama} tanggal ${tglShort} (upah harian <= Rp450.000, kumulatif <= Rp4.500.000 dan <= 20 hari/bulan, tarif 0%)`,
+          penerimaan: 0,
+          pengeluaran: 0,
+          isTaxRow: true,
+          isNihilTax: true,
+          jenisPajak: 'PPH 21',
+          jenisBuktiPajak: 'Bukti Potong',
+          nomorBuktiPajak: bp21No,
+          statusSetor: 'SUDAH',
+          keteranganSetor: 'Meskipun nihil, tetap harus dicatat',
+          metodeSumber,
+        });
+      }
+
+      return {
+        uraian: `Upah harian ${nama} (pekerja harian) tanggal ${tglShort} (${hari} hari x ${formatRpDot(upahHari)})`,
+        nomorBukti: noKw,
+        metode: metodeSumber,
+        jenis: 'PENGELUARAN',
+        jenisBiaya: 'Upah',
+        penerimaan: 0,
+        pengeluaran: totalUpah,
+        penerima: nama,
+        dpp: totalUpah,
+        taxRows,
+      };
+    }
+
+    case 'upah_tukang_periode': {
+      const nama = toko || 'Tukang';
+      const jabatan = (input.jabatanPekerja || 'tukang').trim();
+      const periode = (input.periodeUpah || barang || 'bulan berjalan').trim();
+      const hari = Math.max(1, input.jumlahHari || 1);
+      const upahHari = input.upahPerHari || Math.round(nominal / hari);
+      const totalUpah = input.upahPerHari ? hari * upahHari : nominal;
+      const noKw =
+        input.nomorBukti || getNextDinasBuktiNumber('KW', tglFull, transactions, pajakRows);
+      const taxRows: Omit<PajakRowItem, 'id'>[] = [];
+
+      if (input.potongPph21Upah && totalUpah > 0) {
+        const pph21 = Math.round(totalUpah * 0.5 * 0.05); // 5% x 50% = 2,5%
+        const bp21No = getNextTaxDocNumber('BP21', tglFull, pajakRows);
+
+        taxRows.push({
+          tanggal: tglFull,
+          nomorBukti: noKw,
+          uraian: `Potongan PPh 21 upah ${nama} (${jabatan}) ${periode} (5% x 50% x ${formatRpDot(totalUpah)})`,
+          penerimaan: pph21,
+          pengeluaran: 0,
+          isTaxRow: true,
+          jenisPajak: 'PPH 21',
+          jenisBuktiPajak: 'Bukti Potong',
+          nomorBuktiPajak: bp21No,
+          statusSetor: isSudahSetor ? 'SUDAH' : 'BELUM',
+          keteranganSetor: isSudahSetor ? undefined : 'Belum setor',
+          metodeSumber,
+        });
+
+        if (isSudahSetor) {
+          const noBpn = getNextDinasBuktiNumber('BPN', tglSetorFull, transactions, pajakRows);
+          taxRows.push({
+            tanggal: tglSetorFull,
+            nomorBukti: noBpn,
+            uraian: `Setor PPh 21 upah ${nama} (${jabatan}) ${periode}`,
+            penerimaan: 0,
+            pengeluaran: pph21,
+            isTaxRow: true,
+            jenisPajak: 'PPH 21',
+            jenisBuktiPajak: 'NTPN',
+            nomorBuktiPajak: input.nomorNtpn1?.trim() || '-',
+            statusSetor: 'SUDAH',
+            metodeSumber,
+          });
+        }
+      }
+
+      return {
+        uraian: `Upah ${nama} (${jabatan}) ${periode} (${hari} hari x ${formatRpDot(upahHari)})`,
+        nomorBukti: noKw,
+        metode: metodeSumber,
+        jenis: 'PENGELUARAN',
+        jenisBiaya: 'Upah',
+        penerimaan: 0,
+        pengeluaran: totalUpah,
+        penerima: nama,
+        dpp: totalUpah,
+        taxRows,
+      };
+    }
+
+    case 'manual':
+    default:
+      return {
+        uraian: barang,
+        nomorBukti: input.nomorBukti,
+        metode: input.metode,
+        jenis: 'PENGELUARAN',
+        jenisBiaya: 'Bahan',
+        penerimaan: 0,
+        pengeluaran: nominal,
+        penerima: toko,
+        dpp: nominal,
+        taxRows: [],
+      };
+  }
+}
+
+/**
+ * Menebak metadata Dinas (Jenis Bukti Pajak, Nomor Bukti Pajak, Jenis Pajak)
+ * untuk baris pajak lama agar tetap tampil rapi 10 kolom tanpa mengubah data lama user.
+ */
+export function inferDinasTaxDisplayMeta(
+  row: PajakRowItem,
+  idx: number = 0
+): {
+  jenisBuktiPajak: string;
+  nomorBuktiPajak: string;
+  jenisPajakDisplay: string;
+} {
+  const u = (row.uraian || '').toLowerCase();
+  const isSetor = row.pengeluaran > 0 && row.penerimaan === 0;
+  const jpRaw = (row.jenisPajak || '').toUpperCase();
+
+  // 1. Jenis Pajak Display
+  let jenisPajakDisplay = row.jenisPajak || '';
+  if (!jenisPajakDisplay) {
+    if (u.includes('pbjt') || u.includes('pajak daerah')) jenisPajakDisplay = 'Pajak Daerah';
+    else if (u.includes('ppn')) jenisPajakDisplay = 'PPN';
+    else if (u.includes('pph 22') || u.includes('pph22')) jenisPajakDisplay = 'PPH 22';
+    else if (u.includes('pph 21') || u.includes('pph21')) jenisPajakDisplay = 'PPH 21';
+    else if (u.includes('pph 23') || u.includes('pph23')) jenisPajakDisplay = 'PPH 23';
+    else if (u.includes('pph 4') || u.includes('pasal 4')) jenisPajakDisplay = 'PPH 4';
+    else jenisPajakDisplay = 'PPN';
+  } else {
+    if (jpRaw.includes('DAERAH') || jpRaw.includes('PBJT')) jenisPajakDisplay = 'Pajak Daerah';
+    else if (jpRaw === 'PPH 4%' || jpRaw.includes('4(2)') || jpRaw.includes('PASAL 4')) jenisPajakDisplay = 'PPH 4';
+    else if (jpRaw === 'PPH 22') jenisPajakDisplay = 'PPH 22';
+    else if (jpRaw === 'PPH 21') jenisPajakDisplay = 'PPH 21';
+    else if (jpRaw === 'PPH 23') jenisPajakDisplay = 'PPH 23';
+    else if (jpRaw === 'PPN') jenisPajakDisplay = 'PPN';
+  }
+
+  // 2. Jenis Bukti Pajak
+  let jenisBuktiPajak = row.jenisBuktiPajak || '';
+  if (!jenisBuktiPajak) {
+    if (isSetor) {
+      jenisBuktiPajak =
+        jenisPajakDisplay === 'Pajak Daerah' || (row.nomorBukti || '').toUpperCase().startsWith('BPD')
+          ? 'NTPD'
+          : 'NTPN';
+    } else if (jenisPajakDisplay === 'PPN') {
+      jenisBuktiPajak = 'Faktur Pajak';
+    } else if (jenisPajakDisplay === 'PPH 21' || jenisPajakDisplay === 'PPH 4' || jenisPajakDisplay === 'PPH 23') {
+      jenisBuktiPajak = 'Bukti Potong';
+    } else {
+      jenisBuktiPajak = 'Bukti Pungut';
+    }
+  }
+
+  // 3. Nomor Bukti Pajak
+  let nomorBuktiPajak = row.nomorBuktiPajak || '';
+  if (!nomorBuktiPajak) {
+    const { mm, yy } = getMonthTwoDigitAndYearTwoDigit(row.tanggal);
+    const seq = String(idx + 1).padStart(4, '0');
+    if (isSetor) {
+      nomorBuktiPajak = '-';
+    } else if (jenisPajakDisplay === 'Pajak Daerah') {
+      nomorBuktiPajak = `PBJT-${yy}${mm}-${seq}`;
+    } else if (jenisPajakDisplay === 'PPH 21') {
+      nomorBuktiPajak = `BP21-${yy}${mm}-${seq}`;
+    } else if (jenisPajakDisplay === 'PPN') {
+      nomorBuktiPajak = `0400${yy}000000${parseInt(mm, 10)}${String(idx + 1).padStart(5, '0')}`;
+    } else {
+      nomorBuktiPajak = `BPU-${yy}${mm}-${seq}`;
+    }
+  }
+
+  return {
+    jenisBuktiPajak,
+    nomorBuktiPajak,
+    jenisPajakDisplay,
+  };
+}
