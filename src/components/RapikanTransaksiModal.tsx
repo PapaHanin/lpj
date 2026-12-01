@@ -10,8 +10,8 @@ import {
   ChevronLeft,
   ChevronRight,
   RotateCcw,
+  RotateCw,
   AlertCircle,
-  History,
 } from 'lucide-react';
 import { useLpjStore } from '../store/lpjStore';
 import {
@@ -39,8 +39,10 @@ export const RapikanTransaksiModal: React.FC = () => {
     absenTukangList,
     customBahanList,
     undoSnapshots,
+    redoSnapshots,
     applyBatchDinasCleanup,
-    restoreSnapshot,
+    undoLastStep,
+    redoLastStep,
     openRestoreModal,
     showToast,
   } = useLpjStore();
@@ -53,7 +55,6 @@ export const RapikanTransaksiModal: React.FC = () => {
   const [nominalMode, setNominalMode] = useState<LegacyNominalMode>('DPP_TAMBAH_PAJAK');
   const [updatePengeluaranWithTax, setUpdatePengeluaranWithTax] = useState<boolean>(true);
   const [updateLinkedTaxRows, setUpdateLinkedTaxRows] = useState<boolean>(true);
-  const [confirmUndoId, setConfirmUndoId] = useState<string | null>(null);
 
   // Edits per txId: overridePenerima, overrideUraian, checked
   const [tokoOverrides, setTokoOverrides] = useState<Record<string, string>>({});
@@ -77,7 +78,6 @@ export const RapikanTransaksiModal: React.FC = () => {
     setSelectedMonth('ALL');
     setBulkToko('');
     setCurrentPage(1);
-    setConfirmUndoId(null);
 
     const initialChecked = new Set<string>();
     baseProposals.forEach((p) => {
@@ -332,25 +332,7 @@ export const RapikanTransaksiModal: React.FC = () => {
   };
 
   const handleRestoreLatestSnapshot = () => {
-    const latest = undoSnapshots[0];
-    if (!latest) {
-      closeRapikanModal();
-      openRestoreModal();
-      return;
-    }
-    if (confirmUndoId !== latest.id) {
-      setConfirmUndoId(latest.id);
-      return;
-    }
-    const ok = restoreSnapshot(latest.id);
-    setConfirmUndoId(null);
-    if (ok) {
-      showToast({
-        type: 'success',
-        title: 'Data Berhasil Di-Restore!',
-        message: `Pembukuan dikembalikan ke titik pulih: "${latest.label}".`,
-      });
-    }
+    undoLastStep();
   };
 
   const handleApplyCleanup = () => {
@@ -399,23 +381,34 @@ export const RapikanTransaksiModal: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {latestSnap && (
+            <button
+              type="button"
+              onClick={handleRestoreLatestSnapshot}
+              className={`inline-flex items-center gap-1.5 text-xs font-black px-3 py-2 rounded-xl shadow-sm transition cursor-pointer ${
+                latestSnap
+                  ? 'bg-sky-400 hover:bg-sky-300 text-purple-950'
+                  : 'bg-purple-900/70 hover:bg-purple-800 text-sky-200 border border-sky-700/60'
+              }`}
+              title={
+                latestSnap
+                  ? `Undo / Kembali ke: ${latestSnap.label}`
+                  : 'Undo / Kembali ke kegiatan sebelumnya'
+              }
+            >
+              <RotateCcw className="w-4 h-4" />
+              <span>
+                Restore{undoSnapshots && undoSnapshots.length > 0 ? ` (${undoSnapshots.length})` : ''}
+              </span>
+            </button>
+            {redoSnapshots && redoSnapshots.length > 0 && (
               <button
                 type="button"
-                onClick={handleRestoreLatestSnapshot}
-                className={`inline-flex items-center gap-1.5 text-xs font-black px-3 py-2 rounded-xl shadow-sm transition cursor-pointer ${
-                  confirmUndoId === latestSnap.id
-                    ? 'bg-rose-500 hover:bg-rose-400 text-white animate-pulse'
-                    : 'bg-amber-400 hover:bg-amber-300 text-purple-950'
-                }`}
-                title={`Kembalikan ke kondisi sebelum: ${latestSnap.label}`}
+                onClick={() => redoLastStep()}
+                className="inline-flex items-center gap-1 bg-indigo-400 hover:bg-indigo-300 text-purple-950 text-xs font-black px-3 py-2 rounded-xl shadow-sm transition cursor-pointer"
+                title={`Maju / Redo (${redoSnapshots.length} langkah)`}
               >
-                <History className="w-4 h-4" />
-                <span>
-                  {confirmUndoId === latestSnap.id
-                    ? 'Klik Sekali Lagi untuk Restore!'
-                    : 'Restore Perubahan Terakhir'}
-                </span>
+                <RotateCw className="w-4 h-4" />
+                <span>Redo ({redoSnapshots.length})</span>
               </button>
             )}
             <button
@@ -424,11 +417,10 @@ export const RapikanTransaksiModal: React.FC = () => {
                 closeRapikanModal();
                 openRestoreModal();
               }}
-              className="inline-flex items-center gap-1.5 bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-black px-3 py-2 rounded-xl shadow-sm transition cursor-pointer"
-              title="Buka menu Restore dari Riwayat Otomatis atau File Backup JSON"
+              className="inline-flex items-center gap-1.5 bg-purple-900/80 hover:bg-purple-800 text-amber-200 border border-amber-400/30 text-xs font-bold px-3 py-2 rounded-xl shadow-sm transition cursor-pointer"
+              title="Buka riwayat lengkap atau unggah file backup JSON"
             >
-              <RotateCcw className="w-4 h-4" />
-              <span>Restore Backup</span>
+              <span>Riwayat &amp; File Backup</span>
             </button>
             <button
               type="button"

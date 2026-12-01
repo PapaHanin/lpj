@@ -10,6 +10,7 @@ import {
   Receipt,
   LayoutDashboard,
   RotateCcw,
+  RotateCw,
   Menu,
   X,
   Sparkles,
@@ -30,11 +31,13 @@ export const SidebarNav: React.FC = () => {
     activeTab,
     selectedTransactionIdForKwitansi,
     undoSnapshots,
+    redoSnapshots,
     setActiveTab,
     openTransactionModal,
     openProfileModal,
     openBackupModal,
-    openRestoreModal,
+    undoLastStep,
+    redoLastStep,
     openRapikanModal,
     resetToInitialData,
   } = useLpjStore();
@@ -252,15 +255,19 @@ export const SidebarNav: React.FC = () => {
 
             <button
               onClick={() => {
-                openRestoreModal();
+                undoLastStep();
                 setMobileMenuOpen(false);
               }}
               className="w-full flex items-center justify-between px-3 py-1.5 rounded-lg text-xs font-semibold text-sky-300 hover:bg-sky-500/20 hover:text-sky-200 transition text-left cursor-pointer border border-sky-400/30 bg-sky-950/40"
-              title="Pulihkan perubahan terakhir atau unggah file backup JSON"
+              title={
+                undoSnapshots && undoSnapshots.length > 0
+                  ? `Undo / Kembali ke: ${undoSnapshots[0].label}`
+                  : 'Undo / Kembali ke kegiatan sebelumnya'
+              }
             >
               <div className="flex items-center space-x-2.5">
                 <RotateCcw className="w-4 h-4 text-sky-400 shrink-0" />
-                <span>Restore Data</span>
+                <span>Restore (Undo)</span>
               </div>
               {undoSnapshots && undoSnapshots.length > 0 && (
                 <span className="text-[9px] font-black px-1.5 py-0.2 rounded bg-sky-400 text-slate-950">
@@ -268,6 +275,25 @@ export const SidebarNav: React.FC = () => {
                 </span>
               )}
             </button>
+
+            {redoSnapshots && redoSnapshots.length > 0 && (
+              <button
+                onClick={() => {
+                  redoLastStep();
+                  setMobileMenuOpen(false);
+                }}
+                className="w-full flex items-center justify-between px-3 py-1.5 rounded-lg text-xs font-semibold text-indigo-300 hover:bg-indigo-500/20 hover:text-indigo-200 transition text-left cursor-pointer border border-indigo-400/30 bg-indigo-950/40"
+                title="Maju ke langkah sesudah Undo (Redo)"
+              >
+                <div className="flex items-center space-x-2.5">
+                  <RotateCw className="w-4 h-4 text-indigo-400 shrink-0" />
+                  <span>Maju (Redo)</span>
+                </div>
+                <span className="text-[9px] font-black px-1.5 py-0.2 rounded bg-indigo-400 text-slate-950">
+                  {redoSnapshots.length}
+                </span>
+              </button>
+            )}
 
             <button
               onClick={() => {

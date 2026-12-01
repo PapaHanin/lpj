@@ -17,6 +17,8 @@ import {
   History,
   Trash2,
   BookmarkPlus,
+  RotateCcw,
+  RotateCw,
 } from 'lucide-react';
 import { useLpjStore } from '../store/lpjStore';
 import {
@@ -42,8 +44,11 @@ export const BackupRestoreModal: React.FC = () => {
     absenTukangList,
     customBahanList,
     undoSnapshots,
+    redoSnapshots,
     saveManualSnapshot,
     restoreSnapshot,
+    undoLastStep,
+    redoLastStep,
     deleteUndoSnapshot,
     restoreBackupData,
     showToast,
@@ -55,13 +60,11 @@ export const BackupRestoreModal: React.FC = () => {
   const [previewPayload, setPreviewPayload] = useState<BackupDataPayload | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
-  const [confirmSnapId, setConfirmSnapId] = useState<string | null>(null);
   const [confirmFileRestore, setConfirmFileRestore] = useState(false);
 
   useEffect(() => {
     if (isBackupModalOpen) {
       setActiveTab(backupModalInitialTab || 'backup');
-      setConfirmSnapId(null);
       setConfirmFileRestore(false);
     }
   }, [isBackupModalOpen, backupModalInitialTab]);
@@ -173,17 +176,12 @@ export const BackupRestoreModal: React.FC = () => {
   };
 
   const handleRestoreAutoSnapshot = (snapId: string, label: string) => {
-    if (confirmSnapId !== snapId) {
-      setConfirmSnapId(snapId);
-      return;
-    }
     const ok = restoreSnapshot(snapId);
-    setConfirmSnapId(null);
     if (ok) {
       showToast({
         type: 'success',
-        title: 'Data Berhasil Di-Restore!',
-        message: `Pembukuan telah dikembalikan ke kondisi "${label}".`,
+        title: 'Berhasil Kembali (Undo / Restore)',
+        message: `Pembukuan telah dikembalikan ke kondisi sebelum "${label}".`,
       });
       closeBackupModal();
     }
@@ -411,34 +409,54 @@ export const BackupRestoreModal: React.FC = () => {
           {/* TAB 2: PULIHKAN (RESTORE) */}
           {activeTab === 'restore' && (
             <div className="space-y-5">
-              {/* BAGIAN A: Titik Pulih Otomatis (Tanpa Perlu File JSON) */}
+              {/* BAGIAN A: Riwayat Undo / Go Back Berurutan (Tanpa Perlu File JSON) */}
               <div className="bg-amber-50/80 border-2 border-amber-300 rounded-2xl p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <History className="w-5 h-5 text-amber-700 shrink-0" />
                     <div>
                       <h4 className="font-black text-sm text-purple-950">
-                        Restore Cepat dari Perubahan Terakhir (Tanpa File)
+                        Riwayat Undo / Kembali ke Kegiatan Sebelumnya ({undoSnapshots?.length || 0})
                       </h4>
                       <p className="text-[11px] text-amber-900">
-                        Aplikasi otomatis menyimpan kondisi sebelumnya sebelum Rapikan Format Dinas, Edit, Hapus, atau Sinkron Pajak.
+                        Klik <strong>Restore</strong> untuk mundur berurutan ke kegiatan sebelumnya (sama seperti tombol Undo / Back).
                       </p>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleCreateManualCheckpoint}
-                    className="inline-flex items-center gap-1.5 bg-purple-950 hover:bg-purple-900 text-amber-300 text-xs font-black px-3 py-1.5 rounded-xl transition cursor-pointer"
-                  >
-                    <BookmarkPlus className="w-3.5 h-3.5" />
-                    <span>Simpan Titik Pulih Sekarang</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => undoLastStep()}
+                      disabled={!undoSnapshots || undoSnapshots.length === 0}
+                      className="inline-flex items-center gap-1 bg-sky-500 hover:bg-sky-400 disabled:opacity-45 text-slate-950 text-xs font-black px-3 py-1.5 rounded-xl transition cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>Undo 1 Langkah</span>
+                    </button>
+                    {redoSnapshots && redoSnapshots.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => redoLastStep()}
+                        className="inline-flex items-center gap-1 bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-black px-3 py-1.5 rounded-xl transition cursor-pointer"
+                      >
+                        <RotateCw className="w-3.5 h-3.5" />
+                        <span>Redo ({redoSnapshots.length})</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleCreateManualCheckpoint}
+                      className="inline-flex items-center gap-1.5 bg-purple-950 hover:bg-purple-900 text-amber-300 text-xs font-black px-3 py-1.5 rounded-xl transition cursor-pointer"
+                    >
+                      <BookmarkPlus className="w-3.5 h-3.5" />
+                      <span>Simpan Titik Pulih</span>
+                    </button>
+                  </div>
                 </div>
 
                 {undoSnapshots && undoSnapshots.length > 0 ? (
                   <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
                     {undoSnapshots.map((snap, idx) => {
-                      const isConfirming = confirmSnapId === snap.id;
                       const timeText = snap.savedAt
                         ? new Date(snap.savedAt).toLocaleString('id-ID', {
                             day: '2-digit',
@@ -456,7 +474,7 @@ export const BackupRestoreModal: React.FC = () => {
                             <div className="flex items-center gap-1.5">
                               {idx === 0 && (
                                 <span className="text-[9.5px] font-black bg-amber-400 text-purple-950 px-1.5 py-0.5 rounded uppercase">
-                                  Terbaru
+                                  Langkah Terakhir
                                 </span>
                               )}
                               <span className="text-xs font-extrabold text-slate-900 truncate">
@@ -473,22 +491,16 @@ export const BackupRestoreModal: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => handleRestoreAutoSnapshot(snap.id, snap.label)}
-                              className={`inline-flex items-center gap-1 text-xs font-black px-3 py-1.5 rounded-lg transition cursor-pointer ${
-                                isConfirming
-                                  ? 'bg-rose-600 hover:bg-rose-700 text-white animate-pulse'
-                                  : 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                              }`}
+                              className="inline-flex items-center gap-1 text-xs font-black px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition cursor-pointer"
                             >
-                              <RefreshCw className="w-3.5 h-3.5" />
-                              <span>
-                                {isConfirming ? 'Klik Sekali Lagi untuk Restore' : 'Restore'}
-                              </span>
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              <span>Restore ke Sini</span>
                             </button>
                             <button
                               type="button"
                               onClick={() => deleteUndoSnapshot(snap.id)}
                               className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer"
-                              title="Hapus titik pulih ini"
+                              title="Hapus riwayat langkah ini"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -499,7 +511,7 @@ export const BackupRestoreModal: React.FC = () => {
                   </div>
                 ) : (
                   <div className="bg-white/70 border border-amber-200/80 rounded-xl px-3 py-2.5 text-xs text-slate-600">
-                    Belum ada riwayat perubahan otomatis tersimpan. Klik <strong>Simpan Titik Pulih Sekarang</strong> sebelum mengubah data, atau lakukan perubahan dan titik pulih akan tercatat otomatis.
+                    Belum ada riwayat perubahan otomatis tersimpan. Setiap transaksi, edit, hapus, atau perubahan pajak akan otomatis tercatat untuk tombol Restore (Undo).
                   </div>
                 )}
               </div>
