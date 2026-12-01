@@ -31,6 +31,7 @@ import { formatToSlashDate } from '../utils/dateUtils';
 import {
   hitungPajakDariBruto,
   detectTaxForTransaction,
+  extractDppForTransaction,
   generatePajakRowsFromTransactions,
 } from '../utils/pajakUtils';
 import {
@@ -59,6 +60,7 @@ export interface CustomTaxPreset {
 const CUSTOM_PAJAK_STORAGE_KEY = 'lpj_custom_jenis_pajak_v1';
 
 const DEFAULT_SINGLE_TAX_OPTIONS: { label: string; persen: number }[] = [
+  { label: 'PPh Pasal 4(2) SKA (3,5%)', persen: 3.5 },
   { label: 'PPh Pasal 4(2) (4%)', persen: 4 },
   { label: 'PPh Pasal 4(2) Kualifikasi Kecil (1,75%)', persen: 1.75 },
   { label: 'PPh Pasal 23 Sewa Alat (2%)', persen: 2 },
@@ -310,6 +312,16 @@ export const BkuPajakView: React.FC = () => {
         { id: `tax-${ts}-2`, label: 'PPh 21', persen: 5, nominal: Math.round(base * 0.05) },
       ];
     }
+    if (jLower.includes('3,5') || jLower.includes('3.5') || jLower.includes('ska')) {
+      return [
+        {
+          id: `tax-${ts}-1`,
+          label: 'PPh Pasal 4(2) SKA (3,5%)',
+          persen: 3.5,
+          nominal: Math.round(base * 0.035),
+        },
+      ];
+    }
     if (jLower.includes('1,75') || jLower.includes('1.75')) {
       return [
         {
@@ -411,7 +423,7 @@ export const BkuPajakView: React.FC = () => {
         { id: `tax-${ts}-1`, label: 'PPh 22 (1,5%)', persen: 1.5, nominal: Math.round(base * 0.015) },
       ];
     }
-    if (jLower.includes('daerah')) {
+    if (jLower.includes('daerah') || jLower.includes('pbjt') || jLower.includes('10%')) {
       return [
         {
           id: `tax-${ts}-1`,
@@ -542,7 +554,7 @@ export const BkuPajakView: React.FC = () => {
     if (!found) return;
 
     const cleanTgl = formatToSlashDate(found.tanggal);
-    const nilai = found.pengeluaran || found.penerimaan || 0;
+    const dppBase = extractDppForTransaction(found);
 
     // Deteksi otomatis kewajiban pajak berdasarkan aturan resmi P2SP KPP Pratama
     const detected = detectTaxForTransaction(found);
@@ -552,7 +564,7 @@ export const BkuPajakView: React.FC = () => {
       setFormTanggal(cleanTgl);
       setFormNomorBukti(found.nomorBukti || '');
       setFormUraian(found.uraian);
-      setFormNominalBelanja(nilai);
+      setFormNominalBelanja(dppBase);
       setFormJenisPajak(first.jenisPajak);
       setTaxItems(
         detected.map((d, idx) => ({
@@ -568,12 +580,12 @@ export const BkuPajakView: React.FC = () => {
       setFormTanggal(cleanTgl);
       setFormNomorBukti(found.nomorBukti || '');
       setFormUraian(found.uraian);
-      setFormNominalBelanja(nilai);
+      setFormNominalBelanja(dppBase);
       setDetectedTaxHint(
         'Perhatian: Upah tukang, material pasir & batu, serta pembelanjaan <= Rp 2.000.000 bebas potongan pajak (Pajak = Rp 0), sehingga tidak dicatat di Buku Pembantu Pajak.'
       );
       setFormJenisPajak('PPN');
-      setTaxItems(buildTaxItemsFromJenis('PPN', nilai));
+      setTaxItems(buildTaxItemsFromJenis('PPN', dppBase));
     }
   };
 
@@ -584,17 +596,7 @@ export const BkuPajakView: React.FC = () => {
       (t) => t.uraian.toLowerCase() === val.trim().toLowerCase()
     );
     if (matchedTx) {
-      setSelectedBkuTunaiTxId(matchedTx.id);
-      setFormTanggal(formatToSlashDate(matchedTx.tanggal));
-      setFormNomorBukti(matchedTx.nomorBukti || '');
-      const nilai = matchedTx.pengeluaran || 0;
-      setFormNominalBelanja(nilai);
-      setTaxItems((prev) =>
-        prev.map((item) => ({
-          ...item,
-          nominal: Math.round(nilai * ((Number(item.persen) || 0) / 100)),
-        }))
-      );
+      handleSelectBkuTunaiTransaction(matchedTx.id);
     }
   };
 
@@ -1864,7 +1866,8 @@ export const BkuPajakView: React.FC = () => {
                         className="w-full border-2 border-purple-900/30 rounded-xl px-3 py-2 font-bold text-slate-900 bg-white cursor-pointer"
                       >
                         <optgroup label="Kewajiban Pajak P2SP Resmi (KPP Pratama Palu)">
-                          <option value="PPh Pasal 4(2)">PPh Final Ps 4(2) (4%) - Jasa Perencana / Pengawas</option>
+                          <option value="PPh Pasal 4(2) SKA (3,5%)">PPh Final Ps 4(2) (3,5%) - Jasa Perencana / Pengawas Ber-SKA</option>
+                          <option value="PPh Pasal 4(2)">PPh Final Ps 4(2) (4%) - Jasa Perencana / Pengawas Non-SKA</option>
                           <option value="PPh Final Konstruksi">PPh Final Ps 4(2) (4%) - Pelaksanaan Borongan Konstruksi</option>
                           <option value="PPh 4(2) Kecil">PPh Final Ps 4(2) (1,75%) - Kualifikasi Usaha Kecil</option>
                           <option value="PPh 23">PPh Pasal 23 (2%) - Sewa Alat / Molen / Angkutan</option>

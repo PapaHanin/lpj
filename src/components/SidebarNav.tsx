@@ -33,6 +33,7 @@ export const SidebarNav: React.FC = () => {
     openTransactionModal,
     openProfileModal,
     openBackupModal,
+    openRapikanModal,
     resetToInitialData,
   } = useLpjStore();
 
@@ -245,6 +246,18 @@ export const SidebarNav: React.FC = () => {
             >
               <HardDrive className="w-4 h-4 text-amber-400 shrink-0" />
               <span>Cadangkan & Pulihkan</span>
+            </button>
+
+            <button
+              onClick={() => {
+                openRapikanModal();
+                setMobileMenuOpen(false);
+              }}
+              className="w-full flex items-center space-x-2.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20 hover:text-emerald-200 transition text-left cursor-pointer border border-emerald-400/30 bg-emerald-950/40"
+              title="Rapikan uraian & nama toko ratusan transaksi lama ke Format Dinas 2026"
+            >
+              <Sparkles className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>Rapikan Format Dinas</span>
             </button>
 
             <button

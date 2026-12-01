@@ -9,6 +9,7 @@ import {
   Calendar,
   Hash,
   Eye,
+  Sparkles,
 } from 'lucide-react';
 import { useLpjStore } from '../store/lpjStore';
 import { buildMonthlyDinasBooks } from '../utils/dinasBooksBuilder';
@@ -31,6 +32,7 @@ export const BkuGeneralView: React.FC = () => {
     setActiveTab,
     openProfileModal,
     openSwapRenumberModal,
+    openRapikanModal,
     toggleTampilkanTarikTunaiDiBku,
   } = useLpjStore();
 
@@ -166,6 +168,15 @@ export const BkuGeneralView: React.FC = () => {
           >
             <Hash className="w-4 h-4 text-sky-900" />
             <span>Ganti &amp; Urutkan</span>
+          </button>
+
+          <button
+            onClick={openRapikanModal}
+            className="flex items-center space-x-1.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black px-3.5 py-2 rounded-xl shadow-md transition active:scale-95 cursor-pointer"
+            title="Rapikan uraian & nama toko ratusan transaksi lama sekaligus ke Format Dinas 2026"
+          >
+            <Sparkles className="w-4 h-4 text-slate-950" />
+            <span>Rapikan Format Dinas</span>
           </button>
 
           <button

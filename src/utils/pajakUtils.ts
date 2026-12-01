@@ -478,15 +478,57 @@ export function isPasirOrBatuItem(itemName: string): boolean {
 }
 
 /**
+ * Mengekstrak nilai DPP eksplisit dari uraian format Dinas, misal "(DPP Rp2.500.000 + PBJT 10%)"
+ */
+export function extractDppFromUraian(uraian?: string): number | null {
+  if (!uraian) return null;
+  const match = uraian.match(/\(\s*DPP\s+Rp\s*([\d.]+)/i);
+  if (!match) return null;
+  const digits = match[1].replace(/\./g, '');
+  const parsed = parseInt(digits, 10);
+  return !isNaN(parsed) && parsed > 0 ? parsed : null;
+}
+
+/**
+ * Mengembalikan nilai dasar pengenaan pajak (DPP) transaksi untuk perhitungan tarif persen langsung (% x DPP).
+ */
+export function extractDppForTransaction(t: Transaction): number {
+  const explicitDpp = extractDppFromUraian(t.uraian);
+  if (explicitDpp) return explicitDpp;
+
+  const nominal = t.pengeluaran || t.penerimaan || 0;
+  if (nominal <= 0) return 0;
+
+  const uLower = (t.uraian || '').toLowerCase();
+  if (
+    uLower.includes('konsumsi') ||
+    uLower.includes('pbjt') ||
+    uLower.includes('makan dan minum') ||
+    uLower.includes('snack') ||
+    uLower.includes('katering') ||
+    uLower.includes('catering')
+  ) {
+    return Math.round((nominal * 100) / 110);
+  }
+
+  const detected = detectTaxForTransaction(t);
+  if (detected.some((d) => d.jenisPajak === 'PPN')) {
+    return Math.round((nominal * 100) / 111);
+  }
+
+  return nominal;
+}
+
+/**
  * Deteksi kewajiban pajak transaksi belanja berdasarkan aturan khusus BKU Pajak:
- * 1. Upah tukang: Bebas pajak / Tidak dimasukkan ke BKU Pajak (Pajak = Rp 0).
- * 2. Material Pasir & Batu: Bebas pajak / Tidak dimasukkan ke BKU Pajak (Pajak = Rp 0).
- * 3. Selain itu (seperti material toko, kayu, semen, besi, cat, dll.):
- *    - Belanja > Rp 2.000.000: Dikenakan PPN (11%) + PPh 22 (1,5%).
- *    - Belanja <= Rp 2.000.000: Bebas pajak (Pajak = Rp 0).
- * 4. Jasa Perencana / Pengawas: PPh Final 4(2) sebesar 4%.
+ * 1. Transaksi bebas pungut (SIPLah, tidak dipungut pajak, DPP di bawah Rp2.000.000): Pajak = Rp 0.
+ * 2. Upah tukang harian: Bebas pajak / Tidak dimasukkan ke BKU Pajak (Pajak = Rp 0).
+ * 3. Konsumsi Rapat / Makan Minum: PBJT Pajak Daerah 10% dari DPP.
+ * 4. Jasa Perencana / Pengawas: PPh Final 4(2) sebesar 3,5% (SKA) atau 4% (Non-SKA).
  * 5. Sewa Alat / Molen: PPh 23 sebesar 2%.
  * 6. Fasilitator / Tenaga Ahli Non-PNS: PPh 21 sebesar 2,5%.
+ * 7. Material Pasir & Batu: Bebas pajak (Pajak = Rp 0).
+ * 8. Material Toko, Kayu, Semen, Besi, dll. (DPP > Rp 2.000.000): PPN (11%) + PPh 22 (1,5%).
  */
 export function detectTaxForTransaction(t: Transaction): DetectedTaxItem[] {
   // Transaksi tarik tunai atau penerimaan bukan objek pajak belanja
@@ -496,14 +538,48 @@ export function detectTaxForTransaction(t: Transaction): DetectedTaxItem[] {
 
   const uLower = (t.uraian || '').toLowerCase();
   const nominal = t.pengeluaran;
+  const explicitDpp = extractDppFromUraian(t.uraian);
   const items: DetectedTaxItem[] = [];
+
+  // ATURAN 0: TRANSAKSI BEBAS PUNGUT / SIPLAH / DPP DI BAWAH 2 JUTA
+  if (
+    uLower.includes('tidak dipungut') ||
+    uLower.includes('siplah') ||
+    uLower.includes('dpp di bawah') ||
+    uLower.includes('bebas pajak')
+  ) {
+    return [];
+  }
 
   // ATURAN 1: UPAH TUKANG TIDAK DIBERIKAN PAJAK (BEBAS PAJAK / JANGAN MASUK BKU PAJAK)
   if (isUpahTukang(t)) {
     return [];
   }
 
-  // ATURAN 2: JASA KONSULTAN PERENCANA & PENGAWAS KONSTRUKSI (PPh Final 4(2) 4%)
+  // ATURAN 1B: KONSUMSI RAPAT / MAKAN & MINUM (PBJT PAJAK DAERAH 10% DARI DPP)
+  if (
+    uLower.includes('konsumsi') ||
+    uLower.includes('pbjt') ||
+    uLower.includes('makan dan minum') ||
+    uLower.includes('snack') ||
+    uLower.includes('katering') ||
+    uLower.includes('catering')
+  ) {
+    const dpp = explicitDpp && explicitDpp > 0 ? explicitDpp : Math.round((nominal * 100) / 110);
+    const pbjt = explicitDpp && explicitDpp > 0 ? Math.round(dpp * 0.1) : Math.max(0, nominal - dpp);
+    if (pbjt > 0) {
+      items.push({
+        jenisPajak: 'Pajak Daerah',
+        label: 'Pajak Daerah PBJT (10%)',
+        persen: 10,
+        nominal: pbjt,
+        keterangan: `PBJT Makanan/Minuman 10% dari DPP Rp ${dpp.toLocaleString('id-ID')}`,
+      });
+    }
+    return items;
+  }
+
+  // ATURAN 2: JASA KONSULTAN PERENCANA & PENGAWAS KONSTRUKSI (PPh Final 4(2) 3,5% SKA / 4% Non-SKA)
   if (
     uLower.includes('perencana') ||
     uLower.includes('pengawas') ||
@@ -511,18 +587,20 @@ export function detectTaxForTransaction(t: Transaction): DetectedTaxItem[] {
     uLower.includes('gambar kerja') ||
     uLower.includes('rencana anggaran')
   ) {
-    const persen = 4;
-    const nominalPajak = Math.round(nominal * 0.04);
-    const label = uLower.includes('pengawas') && !uLower.includes('perencana')
-      ? 'PPh Pasal 4(2) Pengawas (4%)'
-      : 'PPh Pasal 4(2) Perencana (4%)';
+    const isSka = uLower.includes('3,5') || uLower.includes('3.5') || uLower.includes('memiliki ska');
+    const persen = isSka ? 3.5 : 4;
+    const dpp = explicitDpp && explicitDpp > 0 ? explicitDpp : nominal;
+    const nominalPajak = Math.round(dpp * (persen / 100));
+    const roleLabel =
+      uLower.includes('pengawas') && !uLower.includes('perencana') ? 'Pengawas' : 'Perencana';
+    const label = `PPh Pasal 4(2) ${roleLabel} (${isSka ? '3,5%' : '4%'})`;
 
     items.push({
       jenisPajak: 'PPh Pasal 4(2)',
       label,
       persen,
       nominal: nominalPajak,
-      keterangan: 'PPh Final Pasal 4(2) Jasa Konsultan Konstruksi 4%',
+      keterangan: `PPh Final Pasal 4(2) Jasa Konsultan Konstruksi ${isSka ? '3,5% (SKA)' : '4%'}`,
     });
     return items;
   }
@@ -538,7 +616,8 @@ export function detectTaxForTransaction(t: Transaction): DetectedTaxItem[] {
     uLower.includes('sewa kendaraan')
   ) {
     const persen = 2;
-    const nominalPajak = Math.round(nominal * 0.02);
+    const dpp = explicitDpp && explicitDpp > 0 ? explicitDpp : nominal;
+    const nominalPajak = Math.round(dpp * 0.02);
     items.push({
       jenisPajak: 'PPh 23',
       label: 'PPh Pasal 23 Sewa Alat (2%)',
@@ -557,7 +636,8 @@ export function detectTaxForTransaction(t: Transaction): DetectedTaxItem[] {
     uLower.includes('pihak ketiga')
   ) {
     const persen = 4;
-    const nominalPajak = Math.round(nominal * 0.04);
+    const dpp = explicitDpp && explicitDpp > 0 ? explicitDpp : nominal;
+    const nominalPajak = Math.round(dpp * 0.04);
     items.push({
       jenisPajak: 'PPh Pasal 4(2)',
       label: 'PPh Final Borongan Konstruksi (4%)',
@@ -576,7 +656,8 @@ export function detectTaxForTransaction(t: Transaction): DetectedTaxItem[] {
     uLower.includes('narasumber')
   ) {
     const persen = 2.5;
-    const nominalPajak = Math.round(nominal * 0.025);
+    const dpp = explicitDpp && explicitDpp > 0 ? explicitDpp : nominal;
+    const nominalPajak = Math.round(dpp * 0.025);
     items.push({
       jenisPajak: 'PPh 21',
       label: 'PPh 21 Fasilitator / Tenaga Ahli (2,5%)',
@@ -591,15 +672,19 @@ export function detectTaxForTransaction(t: Transaction): DetectedTaxItem[] {
   // DAN SELAIN ITU (MATERIAL TOKO, KAYU, SEMEN, BESI, DLL.) DIKENAKAN PPN (11%) + PPh 22 (1,5%) JIKA BELANJA > RP 2 JUTA
   let taxableNominal = 0;
   let hasOtherGoods = false;
+  let allSubItemsTaxable = false;
 
   if (t.subItems && t.subItems.length > 0) {
     // Jika ada rincian subItems: pisahkan item pasir & batu (bebas) dengan material lainnya
     let taxableSum = 0;
+    let exemptCount = 0;
     t.subItems.forEach((sub) => {
       const isExempt = isPasirOrBatuItem(sub.nama) || /upah|tukang|ongkos/i.test(sub.nama);
       if (!isExempt) {
         hasOtherGoods = true;
         taxableSum += sub.subtotal || 0;
+      } else {
+        exemptCount++;
       }
     });
 
@@ -607,6 +692,7 @@ export function detectTaxForTransaction(t: Transaction): DetectedTaxItem[] {
     if (!hasOtherGoods) {
       return [];
     }
+    allSubItemsTaxable = exemptCount === 0;
     taxableNominal = taxableSum;
   } else {
     // Tanpa subItems: periksa uraian transaksi
@@ -633,18 +719,40 @@ export function detectTaxForTransaction(t: Transaction): DetectedTaxItem[] {
       return [];
     }
 
+    allSubItemsTaxable = true;
     taxableNominal = nominal;
   }
 
+  // Jika uraian sudah memuat DPP eksplisit dan seluruh item kena pajak, pakai DPP langsung tanpa hitung balik 100/111
+  if (explicitDpp && explicitDpp > 0 && allSubItemsTaxable) {
+    if (explicitDpp > 2_000_000) {
+      const ppn = Math.round(explicitDpp * 0.11);
+      const pph22 = Math.round(explicitDpp * 0.015);
+      items.push({
+        jenisPajak: 'PPN',
+        label: 'PPN (11%)',
+        persen: 11,
+        nominal: ppn,
+        keterangan: `PPN 11% dari DPP Rp ${explicitDpp.toLocaleString('id-ID')}`,
+      });
+      items.push({
+        jenisPajak: 'PPh 22',
+        label: 'PPh 22 (1,5%)',
+        persen: 1.5,
+        nominal: pph22,
+        keterangan: `PPh Pasal 22 (1,5%) dari DPP Rp ${explicitDpp.toLocaleString('id-ID')}`,
+      });
+      return items;
+    }
+    return [];
+  }
+
   // Batas nominal belanja toko/kayu/material: DI ATAS 2 JUTA (> Rp 2.000.000)
-  // Sesuai Juknis Pajak Bimtek Revitalisasi SD 2026 (Slide 7, 8, 9, 21):
   // Nilai belanja kuitansi bruto sudah termasuk PPN:
-  // DPP = round(100/111 * Nilai Belanja)
-  // PPN (11%) = round(11/111 * Nilai Belanja)
-  // PPh 22 (1,5%) = round(1.5% * DPP)
+  // DPP = round(100/111 * Nilai Belanja), PPN = Nilai Belanja - DPP, PPh 22 = round(1.5% * DPP)
   if (taxableNominal > 2_000_000) {
     const dpp = Math.round((taxableNominal * 100) / 111);
-    const ppn = Math.round((taxableNominal * 11) / 111);
+    const ppn = Math.max(0, taxableNominal - dpp);
     const pph22 = Math.round(dpp * 0.015);
 
     // 1. PPN 11%
@@ -859,7 +967,7 @@ export function hitungPajakDariBruto(
   const jLower = jenis.toLowerCase();
 
   if (jLower.includes('ppn + pph 22')) {
-    return Math.round(base * 0.125);
+    return Math.round(base * 0.11) + Math.round(base * 0.015);
   }
   if (jLower.includes('ppn')) {
     return Math.round(base * 0.11);
@@ -869,6 +977,9 @@ export function hitungPajakDariBruto(
   }
   if (jLower.includes('pph 23') || jLower.includes('pph23')) {
     return Math.round(base * 0.02);
+  }
+  if (jLower.includes('3,5') || jLower.includes('3.5') || jLower.includes('ska')) {
+    return Math.round(base * 0.035);
   }
   if (jLower.includes('1,75') || jLower.includes('1.75')) {
     return Math.round(base * 0.0175);
@@ -893,7 +1004,7 @@ export function hitungPajakDariBruto(
   if (jLower.includes('0,5') || jLower.includes('0.5')) {
     return Math.round(base * 0.005);
   }
-  if (jLower.includes('daerah') || jLower.includes('10%')) {
+  if (jLower.includes('daerah') || jLower.includes('pbjt') || jLower.includes('10%')) {
     return Math.round(base * 0.1);
   }
 

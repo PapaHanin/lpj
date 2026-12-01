@@ -12,6 +12,8 @@ import {
   formatToShortSlashDate,
   formatToSlashDate,
 } from './dateUtils';
+import { isTarikTunaiOrSp2d } from './calculations';
+import { isPasirOrBatuItem } from './pajakUtils';
 
 export type DinasBuktiPrefix = 'TF' | 'CEK' | 'KW' | 'NT' | 'SPL' | 'BPN' | 'BPD';
 
@@ -332,7 +334,8 @@ export interface DinasTemplateFormInput {
   // Short fields
   barangAtauKegiatan: string; // e.g. "semen, pasir, dan batu" / "rapat sosialisasi dan pembentukan P2SP"
   namaTokoAtauPenerima: string; // e.g. "TB Maju Jaya" / "RM Sederhana" / "Ir. Budi Santoso" / "Slamet"
-  nominalTotal: number; // Total bruto yang dibayar (atau upah total)
+  nominalTotal: number; // Nilai DPP atau Bruto sesuai nominalInputMode
+  nominalInputMode?: 'DPP' | 'BRUTO'; // 'DPP' = harga belum pajak (pajak dihitung langsung % x nominal, total BKU = DPP + pajak); 'BRUTO' = sudah termasuk pajak
   subItems?: SubItem[]; // Rincian barang nota (otomatis masuk ke uraian - Opsi B)
   // Dana bantuan
   tahapBantuan?: string; // e.g. "Tahap I"
@@ -459,8 +462,10 @@ export function buildDinasTemplateOutput(
     }
 
     case 'konsumsi_rapat': {
-      const dpp = Math.round((nominal * 100) / 110);
-      const pbjt = nominal - dpp;
+      const isDppMode = input.nominalInputMode !== 'BRUTO';
+      const dpp = isDppMode ? nominal : Math.round((nominal * 100) / 110);
+      const pbjt = isDppMode ? Math.round(dpp * 0.1) : Math.max(0, nominal - dpp);
+      const totalPengeluaran = isDppMode ? dpp + pbjt : nominal;
       const noKw =
         input.nomorBukti || getNextDinasBuktiNumber('KW', tglFull, transactions, pajakRows);
       const rmSuffix = toko ? ` - ${toko}` : '';
@@ -509,7 +514,7 @@ export function buildDinasTemplateOutput(
         jenis: 'PENGELUARAN',
         jenisBiaya: 'Operasional',
         penerimaan: 0,
-        pengeluaran: nominal,
+        pengeluaran: totalPengeluaran,
         penerima: toko || 'Rumah Makan',
         dpp,
         taxRows,
@@ -577,16 +582,35 @@ export function buildDinasTemplateOutput(
     }
 
     case 'belanja_material_pajak': {
-      const dpp = Math.round((nominal * 100) / 111);
-      const ppn = nominal - dpp;
-      const pph22 = Math.round(dpp * 0.015);
+      const isDppMode = input.nominalInputMode !== 'BRUTO';
+      let dpp = isDppMode ? nominal : Math.round((nominal * 100) / 111);
+      const kenaPajak = input.kenakanPajak !== false && dpp > 2000000;
+      let ppn = 0;
+      let pph22 = 0;
+      let totalPengeluaran = nominal;
+
+      if (kenaPajak) {
+        if (isDppMode) {
+          ppn = Math.round(dpp * 0.11);
+          pph22 = Math.round(dpp * 0.015);
+          totalPengeluaran = dpp + ppn;
+        } else {
+          ppn = Math.max(0, nominal - dpp);
+          pph22 = Math.round(dpp * 0.015);
+          totalPengeluaran = nominal;
+        }
+      } else {
+        dpp = nominal;
+        totalPengeluaran = nominal;
+      }
+
       const noKw =
         input.nomorBukti || getNextDinasBuktiNumber('KW', tglFull, transactions, pajakRows);
       const itemLabel = barang || 'material bangunan';
       const tokoSuffix = toko ? ` - ${toko}` : '';
       const taxRows: Omit<PajakRowItem, 'id'>[] = [];
 
-      if (input.kenakanPajak !== false && nominal > 2000000) {
+      if (kenaPajak) {
         const fakturNo =
           input.nomorFakturPajak?.trim() || getNextTaxDocNumber('FAKTUR', tglFull, pajakRows);
         const bpuNo = getNextTaxDocNumber('BPU', tglFull, pajakRows);
@@ -656,16 +680,15 @@ export function buildDinasTemplateOutput(
       }
 
       return {
-        uraian:
-          input.kenakanPajak !== false && nominal > 2000000
-            ? `Pembelian ${itemLabel}${tokoSuffix} (DPP ${formatRpDot(dpp)} + PPN 11%)`
-            : `Pembelian ${itemLabel}${tokoSuffix}`,
+        uraian: kenaPajak
+          ? `Pembelian ${itemLabel}${tokoSuffix} (DPP ${formatRpDot(dpp)} + PPN 11%)`
+          : `Pembelian ${itemLabel}${tokoSuffix} (DPP di bawah Rp2.000.000, tidak dipungut PPN/PPh 22)`,
         nomorBukti: noKw,
         metode: metodeSumber,
         jenis: 'PENGELUARAN',
         jenisBiaya: 'Bahan',
         penerimaan: 0,
-        pengeluaran: nominal,
+        pengeluaran: totalPengeluaran,
         penerima: toko || 'Toko Bangunan',
         dpp,
         taxRows,
@@ -869,3 +892,391 @@ export function inferDinasTaxDisplayMeta(
     jenisPajakDisplay,
   };
 }
+
+export type LegacyDinasCategory =
+  | 'SUDAH_DINAS'
+  | 'TARIK_TUNAI'
+  | 'DANA_BANTUAN'
+  | 'SIPLAH'
+  | 'KONSUMSI_PBJT'
+  | 'JASA_KONSTRUKSI'
+  | 'UPAH'
+  | 'MATERIAL_PPN'
+  | 'NOTA_KECIL'
+  | 'BELANJA_UMUM';
+
+export interface LegacyTransactionCleanupProposal {
+  txId: string;
+  tanggal: string;
+  nomorBukti: string;
+  metode: TransactionMetode;
+  jenis: TransactionJenis;
+  nominal: number;
+  oldUraian: string;
+  oldPenerima: string;
+  subItemsSummary: string;
+  hasSubItems: boolean;
+  detectedCategory: LegacyDinasCategory;
+  categoryLabel: string;
+  needsCleanup: boolean;
+  missingToko: boolean;
+  proposedPenerima: string;
+  proposedUraian: string;
+  linkedPajakCount: number;
+}
+
+const GENERIC_PENERIMA_PLACEHOLDERS = new Set([
+  '-',
+  'toko / penyedia',
+  'toko bangunan',
+  'penyedia siplah',
+  'rumah makan',
+  'konsultan perencana',
+  'pekerja',
+  'tukang',
+]);
+
+function isGenericLegacyBelanjaLabel(label: string): boolean {
+  const s = label.trim().toLowerCase();
+  if (!s) return true;
+  return /^(?:belanja\s+)?(?:(?:bahan|material|bangunan|toko|barang|perlengkapan|operasional|nota|keperluan\s+proyek|keperluan\s+sekolah|atk\s*&\s*bahan)(?:\s+(?:dan|&|\/))?\s*)+$/i.test(
+    s
+  );
+}
+
+function extractCleanTokoFromTx(tx: Transaction, overrideToko?: string): string {
+  if (overrideToko !== undefined) {
+    return overrideToko.trim();
+  }
+  const direct = (tx.penerima || '').trim();
+  if (direct && !GENERIC_PENERIMA_PLACEHOLDERS.has(direct.toLowerCase())) {
+    return direct;
+  }
+
+  // Coba ekstrak dari pola " ... - Nama Toko (DPP ...)" atau " ... - Nama Toko"
+  const rawU = (tx.uraian || '').replace(/\s*\((?:DPP|tidak dipungut)[^)]*\)\s*$/i, '').trim();
+  const dashIdx = rawU.lastIndexOf(' - ');
+  if (dashIdx > 0) {
+    const candidate = rawU.slice(dashIdx + 3).trim();
+    if (
+      candidate &&
+      candidate.length <= 60 &&
+      !/^Rp\d/i.test(candidate) &&
+      !GENERIC_PENERIMA_PLACEHOLDERS.has(candidate.toLowerCase())
+    ) {
+      return candidate;
+    }
+  }
+  return '';
+}
+
+function stripLegacyUraianWrapper(rawUraian: string, extractedToko: string): string {
+  let s = (rawUraian || '').trim();
+  // Hapus suffix kurung Dinas lama kalau ada agar tidak ganda
+  s = s.replace(/\s*\((?:DPP|tidak dipungut pajak oleh sekolah)[^)]*\)\s*$/i, '').trim();
+  s = s.replace(/\s*melalui SIPLAH\s*$/i, '').trim();
+
+  // Hapus suffix " - Nama Toko"
+  if (extractedToko) {
+    const escaped = extractedToko.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    s = s.replace(new RegExp(`\\s*-\\s*${escaped}\\s*$`, 'i'), '').trim();
+  } else {
+    const dashIdx = s.lastIndexOf(' - ');
+    if (dashIdx > 0) {
+      const tail = s.slice(dashIdx + 3).trim();
+      if (tail.length > 0 && tail.length <= 60) {
+        s = s.slice(0, dashIdx).trim();
+      }
+    }
+  }
+
+  // Hapus awalan kata kerja umum
+  s = s
+    .replace(/^(?:pembelian|belanja|pengeluaran|pembayaran|biaya|bayar)\s+/i, '')
+    .trim();
+
+  return s;
+}
+
+function isAlreadyDinasFormat(tx: Transaction): boolean {
+  const u = (tx.uraian || '').trim();
+  if (!u) return false;
+  if (isTarikTunaiOrSp2d(tx)) {
+    return u === 'Penarikan tunai dari rekening bank untuk kas tunai';
+  }
+  if (tx.jenis === 'PENERIMAAN' && tx.metode === 'BANK') {
+    return /^Penerimaan dana bantuan/i.test(u);
+  }
+  if (
+    /\(DPP\s+Rp[\d.]+/i.test(u) ||
+    /\(DPP di bawah Rp2\.000\.000/i.test(u) ||
+    /\(tidak dipungut pajak oleh sekolah\)/i.test(u)
+  ) {
+    return true;
+  }
+  if (/^Upah\s+.+\(\d+\s*hari\s*x\s*Rp[\d.]+\)/i.test(u)) {
+    return true;
+  }
+  return false;
+}
+
+export function buildProposalForLegacyTransaction(
+  tx: Transaction,
+  pajakRows: PajakRowItem[],
+  overrideToko?: string
+): LegacyTransactionCleanupProposal {
+  const isTarik = isTarikTunaiOrSp2d(tx);
+  const nominal =
+    tx.jenis === 'PENERIMAAN' || isTarik
+      ? tx.penerimaan || tx.pengeluaran || 0
+      : tx.pengeluaran || 0;
+
+  const linkedTaxes = pajakRows.filter(
+    (p) =>
+      p.linkedTxId === tx.id ||
+      (p.nomorBukti && tx.nomorBukti && p.nomorBukti.trim() === tx.nomorBukti.trim())
+  );
+
+  const subItemsSummary = formatSubItemsForDinasUraian(tx.subItems);
+  const hasSubItems = Boolean(tx.subItems && tx.subItems.length > 0 && subItemsSummary);
+  const proposedPenerima = isTarik ? tx.penerima || 'Bendahara Sekolah' : extractCleanTokoFromTx(tx, overrideToko);
+  const uLower = (tx.uraian || '').toLowerCase();
+
+  // Tentukan label item/kegiatan bersih
+  const strippedLabel = stripLegacyUraianWrapper(tx.uraian || '', proposedPenerima);
+  const cleanedLabelSentence = formatItemNameForDinasSentence(strippedLabel);
+
+  let resolvedItemText = '';
+  if (hasSubItems) {
+    const subLowerWords = subItemsSummary
+      .split(/,\s*|\s+dan\s+/)
+      .map((w) => w.trim().toLowerCase())
+      .filter((w) => w.length >= 3);
+    const cleanedLower = cleanedLabelSentence.toLowerCase();
+    const overlapsWithSubItems =
+      !cleanedLower ||
+      isGenericLegacyBelanjaLabel(cleanedLower) ||
+      subLowerWords.some((w) => cleanedLower.includes(w));
+
+    resolvedItemText = overlapsWithSubItems
+      ? subItemsSummary
+      : `${cleanedLabelSentence} (${subItemsSummary})`;
+  } else {
+    resolvedItemText = isGenericLegacyBelanjaLabel(cleanedLabelSentence)
+      ? ''
+      : cleanedLabelSentence;
+  }
+
+  const tokoSuffix = proposedPenerima ? ` - ${proposedPenerima}` : '';
+  const alreadyDinas = isAlreadyDinasFormat(tx);
+
+  let detectedCategory: LegacyDinasCategory = 'BELANJA_UMUM';
+  let categoryLabel = 'Belanja Umum';
+  let proposedUraian = tx.uraian || '';
+
+  if (isTarik) {
+    detectedCategory = alreadyDinas ? 'SUDAH_DINAS' : 'TARIK_TUNAI';
+    categoryLabel = alreadyDinas ? 'Sudah Format Dinas' : 'Tarik Tunai (CEK)';
+    proposedUraian = 'Penarikan tunai dari rekening bank untuk kas tunai';
+  } else if (tx.jenis === 'PENERIMAAN' && tx.metode === 'BANK') {
+    if (alreadyDinas) {
+      detectedCategory = 'SUDAH_DINAS';
+      categoryLabel = 'Sudah Format Dinas';
+      proposedUraian = tx.uraian;
+    } else {
+      detectedCategory = 'DANA_BANTUAN';
+      categoryLabel = 'Dana Masuk (TF)';
+      const extra = strippedLabel ? ` (${strippedLabel})` : '';
+      proposedUraian = `Penerimaan dana bantuan pemerintah Revitalisasi Sekolah${extra}`;
+    }
+  } else if (uLower.includes('siplah') || (tx.nomorBukti || '').toUpperCase().startsWith('SPL')) {
+    detectedCategory = 'SIPLAH';
+    categoryLabel = 'SIPLah (Bebas Pungut)';
+    const itemSiplah =
+      resolvedItemText.replace(/\s*(?:melalui|via)\s+siplah/gi, '').trim() || 'barang/ATK';
+    proposedUraian = `Pembelian ${itemSiplah}${tokoSuffix} melalui SIPLAH (tidak dipungut pajak oleh sekolah)`;
+  } else if (
+    uLower.includes('konsumsi') ||
+    uLower.includes('snack') ||
+    uLower.includes('makan') ||
+    uLower.includes('katering') ||
+    linkedTaxes.some((p) => (p.jenisPajak || '').toLowerCase().includes('daerah') || (p.uraian || '').toLowerCase().includes('pbjt'))
+  ) {
+    detectedCategory = 'KONSUMSI_PBJT';
+    categoryLabel = 'Konsumsi PBJT 10%';
+    const dpp = Math.round((nominal * 100) / 110);
+    const kegiatan =
+      resolvedItemText.replace(/^konsumsi\s+/i, '').trim() || 'rapat kegiatan';
+    proposedUraian = `Pembelian konsumsi ${kegiatan}${tokoSuffix} (DPP ${formatRpDot(dpp)} + PBJT 10%)`;
+  } else if (
+    /\b(?:perencana|pengawas|konsultan)\b/i.test(uLower) ||
+    linkedTaxes.some((p) => (p.jenisPajak || '').includes('4'))
+  ) {
+    detectedCategory = 'JASA_KONSTRUKSI';
+    categoryLabel = 'Jasa Konstruksi PPh 4(2)';
+    const jasa = resolvedItemText || 'jasa konstruksi';
+    proposedUraian = `Pembayaran ${jasa}${tokoSuffix} (DPP ${formatRpDot(nominal)})`;
+  } else if (
+    tx.jenisBiaya === 'Upah' ||
+    uLower.includes('upah') ||
+    uLower.includes('tukang') ||
+    uLower.includes('pekerja harian')
+  ) {
+    if (alreadyDinas && (!overrideToko || overrideToko.trim() === (tx.penerima || '').trim())) {
+      detectedCategory = 'SUDAH_DINAS';
+      categoryLabel = 'Sudah Format Dinas';
+      proposedUraian = tx.uraian;
+    } else {
+      detectedCategory = 'UPAH';
+      categoryLabel = 'Upah Pekerja / Tukang';
+      const baseUpah = (tx.uraian || '').replace(/\s*\((?:DPP|tidak dipungut)[^)]*\)\s*$/i, '').trim();
+      const normalizedUpah = /^upah/i.test(baseUpah) ? baseUpah : `Upah ${strippedLabel || 'tukang/pekerja'}`;
+      if (proposedPenerima && !normalizedUpah.toLowerCase().includes(proposedPenerima.toLowerCase())) {
+        proposedUraian = `${normalizedUpah} - ${proposedPenerima}`;
+      } else {
+        proposedUraian = normalizedUpah;
+      }
+    }
+  } else if (nominal > 0 && nominal < 2_000_000) {
+    detectedCategory = 'NOTA_KECIL';
+    categoryLabel = 'Nota < 2Jt (Bebas PPN/PPh 22)';
+    const itemNt = resolvedItemText || 'keperluan operasional';
+    const prefixNt = /^(?:penjilidan|fotokopi|cetak)/i.test(itemNt)
+      ? itemNt.charAt(0).toUpperCase() + itemNt.slice(1)
+      : `Pembelian ${itemNt}`;
+    proposedUraian = `${prefixNt}${tokoSuffix} (DPP di bawah Rp2.000.000, tidak dipungut PPN/PPh 22)`;
+  } else {
+    const hasPpnTax = linkedTaxes.some(
+      (p) =>
+        (p.jenisPajak || '').toUpperCase().includes('PPN') ||
+        (p.uraian || '').toLowerCase().includes('ppn')
+    );
+    const hasOtherMaterialInSubItems =
+      hasSubItems &&
+      (tx.subItems || []).some((sub) => !isPasirOrBatuItem(sub.nama || ''));
+    const looksLikeStore = /\b(?:tb|toko|cv|pt|ud|kios|depot)\b/i.test(proposedPenerima);
+    const isPurePasirBatuNoPpn =
+      !hasPpnTax &&
+      !looksLikeStore &&
+      (hasSubItems ? !hasOtherMaterialInSubItems : isPasirOrBatuItem(tx.uraian || ''));
+
+    if (nominal > 2_000_000 && !isPurePasirBatuNoPpn) {
+      detectedCategory = 'MATERIAL_PPN';
+      categoryLabel = 'Material > 2Jt (DPP + PPN 11%)';
+      const dpp = Math.round((nominal * 100) / 111);
+      const itemMat = resolvedItemText || 'material bangunan';
+      proposedUraian = `Pembelian ${itemMat}${tokoSuffix} (DPP ${formatRpDot(dpp)} + PPN 11%)`;
+    } else {
+      detectedCategory = 'BELANJA_UMUM';
+      categoryLabel = isPurePasirBatuNoPpn ? 'Pasir/Batu Lokal (Tanpa PPN)' : 'Belanja Umum';
+      const itemGen = resolvedItemText || 'material';
+      proposedUraian = `Pembelian ${itemGen}${tokoSuffix}`;
+    }
+  }
+
+  // Jika sebelumnya sudah format Dinas DAN tidak ada perubahan signifikan dari rincian nota/toko baru
+  const hasNewRincianToUpgrade =
+    hasSubItems && !uLower.includes(subItemsSummary.split(',')[0].split(' dan ')[0].trim().toLowerCase());
+
+  let needsCleanup =
+    proposedUraian.trim() !== (tx.uraian || '').trim() &&
+    (!alreadyDinas || hasNewRincianToUpgrade || overrideToko !== undefined);
+
+  if (alreadyDinas && !hasNewRincianToUpgrade && overrideToko === undefined) {
+    detectedCategory = 'SUDAH_DINAS';
+    categoryLabel = 'Sudah Format Dinas';
+    proposedUraian = tx.uraian;
+    needsCleanup = false;
+  }
+
+  const missingToko =
+    !isTarik &&
+    tx.jenis === 'PENGELUARAN' &&
+    !proposedPenerima &&
+    detectedCategory !== 'SUDAH_DINAS';
+
+  return {
+    txId: tx.id,
+    tanggal: formatToSlashDate(tx.tanggal),
+    nomorBukti: tx.nomorBukti || '',
+    metode: tx.metode,
+    jenis: tx.jenis,
+    nominal,
+    oldUraian: tx.uraian || '',
+    oldPenerima: tx.penerima || '',
+    subItemsSummary,
+    hasSubItems,
+    detectedCategory,
+    categoryLabel,
+    needsCleanup,
+    missingToko,
+    proposedPenerima,
+    proposedUraian,
+    linkedPajakCount: linkedTaxes.length,
+  };
+}
+
+export function buildBatchDinasCleanupProposals(
+  transactions: Transaction[],
+  pajakRows: PajakRowItem[]
+): LegacyTransactionCleanupProposal[] {
+  return transactions.map((tx) => buildProposalForLegacyTransaction(tx, pajakRows));
+}
+
+/**
+ * Memperbarui kalimat uraian baris Buku Pajak yang terhubung agar selaras dengan
+ * nama barang & nama toko baru (tanpa mengubah angka pajak, nomor bukti, maupun status setor).
+ */
+export function buildUpdatedLinkedPajakUraian(
+  pajakRow: PajakRowItem,
+  newTxUraian: string,
+  newPenerima: string
+): string {
+  const jp = (pajakRow.jenisPajak || '').toUpperCase();
+  const uOld = (pajakRow.uraian || '').toLowerCase();
+  const isSetor = pajakRow.pengeluaran > 0 && pajakRow.penerimaan === 0;
+
+  // Ekstrak deskripsi bersih barang/jasa + toko dari uraian transaksi induk
+  let cleanDesc = (newTxUraian || '')
+    .replace(/\s*\((?:DPP|tidak dipungut pajak oleh sekolah)[^)]*\)\s*$/i, '')
+    .replace(/^(?:pembelian|pembayaran|belanja)\s+/i, '')
+    .trim();
+
+  if (newPenerima && !cleanDesc.toLowerCase().includes(newPenerima.toLowerCase())) {
+    cleanDesc = `${cleanDesc} - ${newPenerima}`;
+  }
+
+  if (!cleanDesc) return pajakRow.uraian;
+
+  if (jp.includes('DAERAH') || jp.includes('PBJT') || uOld.includes('pbjt') || uOld.includes('pajak daerah')) {
+    const cleanKonsumsi = /^konsumsi\s+/i.test(cleanDesc) ? cleanDesc : `konsumsi ${cleanDesc}`;
+    return isSetor
+      ? `Setor pajak daerah (PBJT) atas ${cleanKonsumsi}`
+      : `Pungutan pajak daerah (PBJT makanan dan minuman 10%) atas ${cleanKonsumsi}`;
+  }
+
+  if (jp === 'PPN' || uOld.includes('ppn')) {
+    return isSetor
+      ? `Setor PPN atas pembelian ${cleanDesc}`
+      : `Pungutan PPN 11% atas pembelian ${cleanDesc}`;
+  }
+
+  if (jp.includes('22') || uOld.includes('pph 22') || uOld.includes('pph22')) {
+    return isSetor
+      ? `Setor PPh 22 atas pembelian ${cleanDesc}`
+      : `Pungutan PPh 22 (1,5%) atas pembelian ${cleanDesc}`;
+  }
+
+  if (jp.includes('4') || uOld.includes('pph 4') || uOld.includes('pasal 4')) {
+    return isSetor
+      ? `Setor PPh 4 ayat (2) ${cleanDesc}`
+      : `Potongan PPh 4 ayat (2) ${cleanDesc}`;
+  }
+
+  // PPh 21 / 23 / lainnya: cukup pastikan nama toko/penerima ikut masuk jika belum ada
+  if (newPenerima && !uOld.includes(newPenerima.toLowerCase())) {
+    return `${pajakRow.uraian} - ${newPenerima}`;
+  }
+  return pajakRow.uraian;
+}
+

@@ -84,6 +84,7 @@ export const TransactionModal: React.FC = () => {
   const [tplPotongPph21Upah, setTplPotongPph21Upah] = useState<boolean>(false);
   const [tplCatatNihilPajak, setTplCatatNihilPajak] = useState<boolean>(false);
   const [tplKenakanPajak, setTplKenakanPajak] = useState<boolean>(true);
+  const [tplNominalMode, setTplNominalMode] = useState<'DPP' | 'BRUTO'>('DPP');
   const [tplStatusSetor, setTplStatusSetor] = useState<'SUDAH' | 'BELUM'>('SUDAH');
   const [tplTanggalSetor, setTplTanggalSetor] = useState<string>('');
   const [tplNomorFaktur, setTplNomorFaktur] = useState<string>('');
@@ -219,6 +220,7 @@ export const TransactionModal: React.FC = () => {
       setShiftSubsequentBku(false);
       setBkuSuggestionNotice(null);
       setTemplateKategori('manual');
+      setTplNominalMode('DPP');
       setAutoUraianFromRincian(false);
     } else {
       // Default new transaction: tanggal otomatis mengikuti tanggal bulan berjalan, nomor bukti KW-xxx berjalan
@@ -273,6 +275,7 @@ export const TransactionModal: React.FC = () => {
       setTplPotongPph21Upah(false);
       setTplCatatNihilPajak(false);
       setTplKenakanPajak(true);
+      setTplNominalMode('DPP');
       setTplStatusSetor('SUDAH');
       setTplTanggalSetor(defaultDateStr);
       setTplNomorFaktur('');
@@ -594,6 +597,7 @@ export const TransactionModal: React.FC = () => {
         barangAtauKegiatan: tplBarang,
         namaTokoAtauPenerima: tplToko || penerima,
         nominalTotal: computedNominal,
+        nominalInputMode: tplNominalMode,
         subItems: hasSubItems ? subItems : undefined,
         tahapBantuan: tplTahap,
         persenTahap: tplPersenTahap,
@@ -625,6 +629,7 @@ export const TransactionModal: React.FC = () => {
     tplToko,
     penerima,
     totalNominal,
+    tplNominalMode,
     hasSubItems,
     subItems,
     tplTahap,
@@ -1011,6 +1016,50 @@ export const TransactionModal: React.FC = () => {
                         </div>
                       </div>
 
+                      {(templateKategori === 'konsumsi_rapat' ||
+                        templateKategori === 'belanja_material_pajak') && (
+                        <div className="bg-purple-50 border border-purple-200 rounded-xl p-2.5 space-y-1.5 text-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-black text-purple-950 text-[11px] uppercase">
+                              Dasar Perhitungan Nominal yang Anda Ketik:
+                            </span>
+                            <div className="flex gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setTplNominalMode('DPP')}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-black border cursor-pointer transition ${
+                                  tplNominalMode === 'DPP'
+                                    ? 'bg-purple-950 text-amber-300 border-purple-950'
+                                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                                }`}
+                              >
+                                Harga DPP (Belum Pajak)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setTplNominalMode('BRUTO')}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-black border cursor-pointer transition ${
+                                  tplNominalMode === 'BRUTO'
+                                    ? 'bg-amber-400 text-purple-950 border-amber-500'
+                                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                                }`}
+                              >
+                                Total Nota Bruto (Sudah Pajak)
+                              </button>
+                            </div>
+                          </div>
+                          <p className="text-[11px] text-purple-900 font-medium leading-snug">
+                            {tplNominalMode === 'DPP'
+                              ? templateKategori === 'konsumsi_rapat'
+                                ? 'Pajak PBJT 10% dikalikan langsung ke nominal (contoh: input Rp2.500.000 → PBJT 10% = Rp250.000, Total BKU = Rp2.750.000).'
+                                : 'PPN 11% & PPh 22 (1,5%) dikalikan langsung ke nominal DPP (contoh: input Rp12.000.000 → PPN = Rp1.320.000, PPh 22 = Rp180.000, Total BKU = Rp13.320.000).'
+                              : templateKategori === 'konsumsi_rapat'
+                              ? 'Nominal dianggap total kuitansi sudah termasuk PBJT 10% (DPP = 100/110 × Nominal).'
+                              : 'Nominal dianggap total kuitansi sudah termasuk PPN 11% (DPP = 100/111 × Nominal).'}
+                          </p>
+                        </div>
+                      )}
+
                       {!hasSubItems &&
                         templateKategori !== 'jasa_perencana' && (
                           <div className="flex flex-wrap items-center justify-between gap-2 bg-amber-50/90 border border-amber-300 rounded-xl px-3 py-2 text-[11px]">
@@ -1164,7 +1213,10 @@ export const TransactionModal: React.FC = () => {
                   )}
 
                   {/* Opsi Status Setor Pajak untuk template yang memungut/memotong pajak */}
-                  {((templateKategori === 'belanja_material_pajak' && totalNominal > 2000000) ||
+                  {((templateKategori === 'belanja_material_pajak' &&
+                    (tplNominalMode === 'DPP'
+                      ? totalNominal > 2000000
+                      : Math.round((totalNominal * 100) / 111) > 2000000)) ||
                     templateKategori === 'konsumsi_rapat' ||
                     templateKategori === 'jasa_perencana' ||
                     (templateKategori === 'upah_tukang_periode' && tplPotongPph21Upah)) && (
@@ -1271,6 +1323,25 @@ export const TransactionModal: React.FC = () => {
                           {formatRupiah(effectiveTotalNominal)}
                         </span>
                       </p>
+                      {(templateKategori === 'konsumsi_rapat' ||
+                        templateKategori === 'belanja_material_pajak') &&
+                        dinasTemplatePreview.dpp > 0 &&
+                        effectiveTotalNominal > dinasTemplatePreview.dpp && (
+                          <div className="text-[11px] font-semibold text-amber-200 bg-purple-900/60 border border-amber-400/30 rounded-lg px-2.5 py-1.5">
+                            Rincian: DPP{' '}
+                            <span className="font-mono font-bold text-white">
+                              {formatRupiah(dinasTemplatePreview.dpp)}
+                            </span>{' '}
+                            + {templateKategori === 'konsumsi_rapat' ? 'PBJT 10%' : 'PPN 11%'}{' '}
+                            <span className="font-mono font-bold text-emerald-300">
+                              {formatRupiah(effectiveTotalNominal - dinasTemplatePreview.dpp)}
+                            </span>{' '}
+                            = Total BKU{' '}
+                            <span className="font-mono font-bold text-amber-300">
+                              {formatRupiah(effectiveTotalNominal)}
+                            </span>
+                          </div>
+                        )}
                       {dinasTemplatePreview.taxRows.length > 0 && (
                         <div className="space-y-1 pl-3 border-l-2 border-amber-400/60 text-[11px] text-purple-100">
                           {dinasTemplatePreview.taxRows.map((tr, i) => (
@@ -2018,7 +2089,13 @@ export const TransactionModal: React.FC = () => {
             ) : (
               <div className="bg-purple-950/5 p-4 rounded-2xl border-2 border-purple-200">
                 <label className="block text-xs font-black text-purple-950 uppercase tracking-wide mb-1.5">
-                  Nominal Transaksi (Rp)
+                  {isUsingDinasTemplate &&
+                  (templateKategori === 'konsumsi_rapat' ||
+                    templateKategori === 'belanja_material_pajak')
+                    ? tplNominalMode === 'DPP'
+                      ? 'Nominal Harga Dasar / DPP Belum Termasuk Pajak (Rp)'
+                      : 'Nominal Total Nota Bruto Sudah Termasuk Pajak (Rp)'
+                    : 'Nominal Transaksi (Rp)'}
                 </label>
                 <div className="relative">
                   <span className="absolute inset-y-0 left-0 flex items-center pl-3.5 text-purple-950 font-black text-sm">

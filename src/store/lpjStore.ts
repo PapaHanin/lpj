@@ -49,6 +49,7 @@ import {
   generatePajakRowsFromTransactions,
   filterOnlyTaxableRows,
 } from '../utils/pajakUtils';
+import { buildUpdatedLinkedPajakUraian } from '../utils/dinasTemplateUtils';
 
 export interface ModalPreset {
   metode?: TransactionMetode;
@@ -112,6 +113,15 @@ interface LpjState {
   openBackupModal: () => void;
   closeBackupModal: () => void;
   restoreBackupData: (payload: any) => boolean;
+
+  // Rapikan Transaksi Lama ke Format Dinas Modal
+  isRapikanModalOpen: boolean;
+  openRapikanModal: () => void;
+  closeRapikanModal: () => void;
+  applyBatchDinasCleanup: (
+    updates: { id: string; uraian: string; penerima: string }[],
+    options?: { updateLinkedTaxRows?: boolean }
+  ) => void;
 
   // Actions
   setProfile: (profile: Partial<ProjectProfile>) => void;
@@ -315,6 +325,58 @@ export const useLpjStore = create<LpjState>()(
       isBackupModalOpen: false,
       openBackupModal: () => set({ isBackupModalOpen: true }),
       closeBackupModal: () => set({ isBackupModalOpen: false }),
+
+      // Rapikan Transaksi Lama ke Format Dinas Modal
+      isRapikanModalOpen: false,
+      openRapikanModal: () => set({ isRapikanModalOpen: true }),
+      closeRapikanModal: () => set({ isRapikanModalOpen: false }),
+      applyBatchDinasCleanup: (updates, options) =>
+        set((state) => {
+          if (!updates || updates.length === 0) return state;
+          const updateMap = new Map(updates.map((u) => [u.id, u]));
+
+          const nextTransactions = state.transactions.map((tx) => {
+            const patch = updateMap.get(tx.id);
+            if (!patch) return tx;
+            return {
+              ...tx,
+              uraian: patch.uraian,
+              penerima: patch.penerima,
+            };
+          });
+
+          let nextPajakRows = state.pajakRows;
+          if (options?.updateLinkedTaxRows !== false && state.pajakRows.length > 0) {
+            const nomorBuktiMap = new Map<string, { uraian: string; penerima: string }>();
+            nextTransactions.forEach((tx) => {
+              if (updateMap.has(tx.id) && tx.nomorBukti) {
+                nomorBuktiMap.set(tx.nomorBukti.trim(), {
+                  uraian: tx.uraian,
+                  penerima: tx.penerima || '',
+                });
+              }
+            });
+
+            nextPajakRows = state.pajakRows.map((p) => {
+              const directPatch = p.linkedTxId ? updateMap.get(p.linkedTxId) : undefined;
+              const byBuktiPatch =
+                !directPatch && p.nomorBukti ? nomorBuktiMap.get(p.nomorBukti.trim()) : undefined;
+              const matched = directPatch || byBuktiPatch;
+              if (!matched) return p;
+
+              return {
+                ...p,
+                uraian: buildUpdatedLinkedPajakUraian(p, matched.uraian, matched.penerima),
+              };
+            });
+          }
+
+          return {
+            transactions: nextTransactions,
+            pajakRows: nextPajakRows,
+            isRapikanModalOpen: false,
+          };
+        }),
       restoreBackupData: (payload: any) => {
         try {
           const data = payload?.data || payload;

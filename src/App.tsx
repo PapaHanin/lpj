@@ -13,6 +13,7 @@ import { ProfileModal } from './components/ProfileModal';
 import { PrintAssistantModal } from './components/PrintAssistantModal';
 import { SwapAndRenumberModal } from './components/SwapAndRenumberModal';
 import { BackupRestoreModal } from './components/BackupRestoreModal';
+import { RapikanTransaksiModal } from './components/RapikanTransaksiModal';
 import { NotaDetailModal } from './components/NotaDetailModal';
 import { ToastNotification } from './components/ToastNotification';
 
@@ -66,6 +67,7 @@ export default function App() {
       <PrintAssistantModal />
       <SwapAndRenumberModal />
       <BackupRestoreModal />
+      <RapikanTransaksiModal />
       <NotaDetailModal />
       <ToastNotification />
     </div>
