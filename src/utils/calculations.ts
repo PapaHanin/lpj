@@ -201,6 +201,28 @@ export const INITIAL_PROFILE: ProjectProfile = {
   posisiTarikTunaiDiBku: 'kedua_sisi',
 };
 
+export const EMPTY_PROFILE: ProjectProfile = {
+  namaSekolah: 'NAMA SEKOLAH',
+  alamat: 'Alamat Lengkap Sekolah',
+  kecamatan: 'KEC. -',
+  kabupaten: 'KAB. -',
+  provinsi: 'PROVINSI',
+  tahunAnggaran: '2026',
+  bulanLaporan: 'AGUSTUS 2026',
+  tanggalTutupBuku: '31/08/2026',
+  judulPekerjaan: 'PEKERJAAN PEMBANGUNAN / REHABILITASI SARANA SEKOLAH',
+  namaKepalaSekolah: 'Nama Kepala Sekolah',
+  nipKepalaSekolah: '-',
+  namaBendahara: 'Nama Bendahara',
+  nipBendahara: '-',
+  namaPanitia: 'PANITIA PEMBANGUNAN SATUAN PENDIDIKAN (P2SP)',
+  namaKetuaP2S: 'Nama Ketua P2SP',
+  namaPelaksana: 'Nama Pelaksana',
+  tempatPelunasan: 'Kota/Kabupaten',
+  tampilkanTarikTunaiDiBku: true,
+  posisiTarikTunaiDiBku: 'kedua_sisi',
+};
+
 export const INITIAL_TRANSACTIONS: Transaction[] = [
   {
     id: 'tx-1',

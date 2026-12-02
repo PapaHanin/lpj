@@ -14,9 +14,11 @@ import {
   KategoriPekerja,
   BangunanProyek,
   PajakRowItem,
+  DataSnapshot,
 } from '../types';
 import {
   INITIAL_PROFILE,
+  EMPTY_PROFILE,
   INITIAL_TRANSACTIONS,
   sortTransactionsChronologically,
   isTarikTunaiOrSp2d,
@@ -34,6 +36,8 @@ import {
   DEFAULT_ABSEN_MINGGU_2,
   DEFAULT_ABSEN_MINGGU_4,
   INITIAL_BANGUNAN_LIST,
+  EMPTY_BANGUNAN_LIST,
+  createEmptyAbsenData,
   createDefaultWeeksForBangunan,
   DAK_FISIK_PERIODS_2026,
   DEFAULT_WORKERS_BANGUNAN_1,
@@ -48,7 +52,12 @@ import {
   SAMPLE_IMAGE_PAJAK_ROWS,
   generatePajakRowsFromTransactions,
   filterOnlyTaxableRows,
+  detectTaxForTransaction,
 } from '../utils/pajakUtils';
+import {
+  buildUpdatedLinkedPajakUraian,
+  getNextDinasBuktiNumber,
+} from '../utils/dinasTemplateUtils';
 
 export interface ModalPreset {
   metode?: TransactionMetode;
@@ -107,11 +116,37 @@ interface LpjState {
   printModalDocTitle: string;
   toast: ToastNotification | null;
 
-  // Backup & Storage Modal State
+  // Backup & Storage Modal State + Titik Pulih Otomatis (Undo / Redo Stack)
   isBackupModalOpen: boolean;
+  backupModalInitialTab: 'backup' | 'restore' | 'guide';
+  undoSnapshots: DataSnapshot[];
+  redoSnapshots: DataSnapshot[];
   openBackupModal: () => void;
+  openRestoreModal: () => void;
   closeBackupModal: () => void;
+  saveManualSnapshot: (label?: string) => void;
+  restoreSnapshot: (snapshotId?: string) => boolean;
+  undoLastStep: () => boolean;
+  redoLastStep: () => boolean;
+  deleteUndoSnapshot: (snapshotId: string) => void;
   restoreBackupData: (payload: any) => boolean;
+
+  // Flag agar mode Reset Total Kosong tidak ditimpa contoh data saat refresh
+  isBlankReset: boolean;
+
+  // Buku Panduan Modal State
+  isGuideModalOpen: boolean;
+  openGuideModal: () => void;
+  closeGuideModal: () => void;
+
+  // Rapikan Transaksi Lama ke Format Dinas Modal
+  isRapikanModalOpen: boolean;
+  openRapikanModal: () => void;
+  closeRapikanModal: () => void;
+  applyBatchDinasCleanup: (
+    updates: { id: string; uraian: string; penerima: string; pengeluaran?: number }[],
+    options?: { updateLinkedTaxRows?: boolean }
+  ) => void;
 
   // Actions
   setProfile: (profile: Partial<ProjectProfile>) => void;
@@ -141,6 +176,12 @@ interface LpjState {
       nomorBuktiSetor: string;
       nomorNtpn: string;
     }
+  ) => void;
+  markTaxRowAsUnpaid: (pajakRowId: string) => void;
+  markMultipleTaxRowsStatus: (
+    pajakRowIds: string[],
+    targetStatus: 'BELUM' | 'SUDAH',
+    options?: { tanggalSetor?: string }
   ) => void;
   updateTransaction: (
     id: string,
@@ -276,6 +317,141 @@ interface LpjState {
   }) => number;
 }
 
+function getMonthKeyFromTanggal(tanggal: string): string | null {
+  const my = extractMonthAndYear(tanggal);
+  if (!my) return null;
+  const idx = BULAN_LIST.findIndex((m) => m.toLowerCase() === my.month.toLowerCase());
+  const pad = String(idx >= 0 ? idx + 1 : 8).padStart(2, '0');
+  return `${my.year}-${pad}`;
+}
+
+/**
+ * Jika salah satu baris pajak yang diklik berasal dari auto-generate bulanan
+ * (karena bulan tersebut belum memiliki baris tersimpan di state.pajakRows),
+ * materialisasikan seluruh baris pajak bulan tersebut agar transaksi lain di bulan
+ * yang sama tidak hilang saat groupPajakRowsByMonthlyBooks beralih membaca state.pajakRows.
+ */
+function materializeAutoMonthsForTaxIds(
+  existingRows: PajakRowItem[],
+  transactions: Transaction[],
+  targetIds: string[]
+): PajakRowItem[] {
+  const existingIdSet = new Set(existingRows.map((r) => r.id));
+  const missingIds = targetIds.filter((id) => !existingIdSet.has(id));
+  if (missingIds.length === 0 || transactions.length === 0) {
+    return existingRows;
+  }
+
+  const storedMonthKeys = new Set<string>();
+  existingRows.forEach((r) => {
+    const mk = getMonthKeyFromTanggal(r.tanggal);
+    if (mk) storedMonthKeys.add(mk);
+  });
+
+  const txsByMonth = new Map<string, Transaction[]>();
+  transactions.forEach((t) => {
+    const mk = getMonthKeyFromTanggal(t.tanggal);
+    if (!mk) return;
+    const arr = txsByMonth.get(mk) || [];
+    arr.push(t);
+    txsByMonth.set(mk, arr);
+  });
+
+  const workingRows = [...existingRows];
+  const missingSet = new Set(missingIds);
+
+  txsByMonth.forEach((txsInMonth, mk) => {
+    if (storedMonthKeys.has(mk)) return;
+    const autoRows = generatePajakRowsFromTransactions(txsInMonth);
+    if (autoRows.some((r) => missingSet.has(r.id))) {
+      autoRows.forEach((r) => {
+        if (!existingIdSet.has(r.id)) {
+          workingRows.push(r);
+          existingIdSet.add(r.id);
+        }
+      });
+    }
+  });
+
+  return workingRows;
+}
+
+const MAX_UNDO_SNAPSHOTS = 10;
+
+function cloneForSnapshot<T>(val: T): T {
+  try {
+    return JSON.parse(JSON.stringify(val));
+  } catch {
+    return val;
+  }
+}
+
+function buildSnapshotFromState(
+  state: Pick<
+    LpjState,
+    'profile' | 'transactions' | 'pajakRows' | 'bangunanList' | 'absenTukangList' | 'customBahanList'
+  >,
+  label: string
+): DataSnapshot {
+  return {
+    id: `snap-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+    savedAt: new Date().toISOString(),
+    label,
+    profile: cloneForSnapshot(state.profile),
+    transactions: cloneForSnapshot(state.transactions),
+    pajakRows: cloneForSnapshot(state.pajakRows),
+    bangunanList: cloneForSnapshot(state.bangunanList),
+    absenTukangList: cloneForSnapshot(state.absenTukangList),
+    customBahanList: cloneForSnapshot(state.customBahanList),
+  };
+}
+
+function pushUndoSnapshot(
+  state: Pick<
+    LpjState,
+    | 'undoSnapshots'
+    | 'profile'
+    | 'transactions'
+    | 'pajakRows'
+    | 'bangunanList'
+    | 'absenTukangList'
+    | 'customBahanList'
+  >,
+  label: string
+): DataSnapshot[] {
+  const snap = buildSnapshotFromState(state, label);
+  return [snap, ...(state.undoSnapshots || [])].slice(0, MAX_UNDO_SNAPSHOTS);
+}
+
+function matchDetectedTaxNominal(
+  pajakRow: PajakRowItem,
+  detectedTaxes: ReturnType<typeof detectTaxForTransaction>
+): number | null {
+  if (!detectedTaxes || detectedTaxes.length === 0) return null;
+  const jp = (pajakRow.jenisPajak || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const uLower = (pajakRow.uraian || '').toLowerCase();
+
+  let matched = null as (typeof detectedTaxes)[number] | null;
+  if (jp === 'PPN' || (!jp && uLower.includes('ppn'))) {
+    matched = detectedTaxes.find((t) => t.jenisPajak.toUpperCase() === 'PPN') || null;
+  } else if (jp === 'PPH22' || (!jp && (uLower.includes('pph 22') || uLower.includes('pph22')))) {
+    matched =
+      detectedTaxes.find((t) => t.jenisPajak.toUpperCase().replace(/[^A-Z0-9]/g, '') === 'PPH22') ||
+      null;
+  } else if (jp.includes('DAERAH') || jp.includes('PBJT') || uLower.includes('pbjt') || uLower.includes('pajak daerah')) {
+    matched =
+      detectedTaxes.find((t) => t.jenisPajak.toLowerCase().includes('daerah')) || null;
+  } else if (jp.includes('4') || uLower.includes('pph 4') || uLower.includes('pasal 4')) {
+    matched = detectedTaxes.find((t) => t.jenisPajak.includes('4')) || null;
+  } else if (jp.includes('23') || uLower.includes('pph 23')) {
+    matched = detectedTaxes.find((t) => t.jenisPajak.includes('23')) || null;
+  } else if (jp.includes('21') || uLower.includes('pph 21')) {
+    matched = detectedTaxes.find((t) => t.jenisPajak.includes('21')) || null;
+  }
+
+  return matched ? matched.nominal : null;
+}
+
 export const useLpjStore = create<LpjState>()(
   persist(
     (set) => ({
@@ -311,17 +487,262 @@ export const useLpjStore = create<LpjState>()(
       printModalDocTitle: 'Buku Kas Umum (BKU)',
       toast: null,
 
-      // Backup & Storage Modal State
+      isBlankReset: false,
+      isGuideModalOpen: false,
+      openGuideModal: () => set({ isGuideModalOpen: true }),
+      closeGuideModal: () => set({ isGuideModalOpen: false }),
+
+      // Backup & Storage Modal State + Undo / Redo Stack
       isBackupModalOpen: false,
-      openBackupModal: () => set({ isBackupModalOpen: true }),
+      backupModalInitialTab: 'backup',
+      undoSnapshots: [],
+      redoSnapshots: [],
+      openBackupModal: () => set({ isBackupModalOpen: true, backupModalInitialTab: 'backup' }),
+      openRestoreModal: () => set({ isBackupModalOpen: true, backupModalInitialTab: 'restore' }),
       closeBackupModal: () => set({ isBackupModalOpen: false }),
+      saveManualSnapshot: (label) =>
+        set((state) => ({
+          undoSnapshots: pushUndoSnapshot(
+            state,
+            label || `Titik Pulih Manual (${state.transactions.length} transaksi)`
+          ),
+          redoSnapshots: [],
+        })),
+      restoreSnapshot: (snapshotId) => {
+        let restored = false;
+        set((state) => {
+          const list = state.undoSnapshots || [];
+          const targetIdx = snapshotId ? list.findIndex((s) => s.id === snapshotId) : 0;
+          if (targetIdx < 0 || targetIdx >= list.length) return state;
+          const target = list[targetIdx];
+
+          // Model Undo / Go-Back sejati (LIFO):
+          // Kondisi saat ini dipindahkan ke redoSnapshots agar langkah Undo terus mundur
+          // (N -> N-1 -> N-2), tidak pernah bolak-balik ke titik yang baru ditinggalkan.
+          const currentSnap = buildSnapshotFromState(state, target.label);
+          const nextRedo = [currentSnap, ...(state.redoSnapshots || [])].slice(
+            0,
+            MAX_UNDO_SNAPSHOTS
+          );
+          const nextUndo = list.slice(targetIdx + 1);
+
+          restored = true;
+          return {
+            profile: cloneForSnapshot(target.profile),
+            transactions: cloneForSnapshot(target.transactions),
+            pajakRows: cloneForSnapshot(target.pajakRows),
+            bangunanList: cloneForSnapshot(target.bangunanList),
+            absenTukangList: cloneForSnapshot(target.absenTukangList),
+            customBahanList: cloneForSnapshot(target.customBahanList),
+            undoSnapshots: nextUndo,
+            redoSnapshots: nextRedo,
+          };
+        });
+        return restored;
+      },
+      undoLastStep: () => {
+        let restoredLabel = '';
+        let remainingUndo = 0;
+        let ok = false;
+        set((state) => {
+          const list = state.undoSnapshots || [];
+          if (list.length === 0) {
+            return {
+              toast: {
+                id: `toast-${Date.now()}`,
+                type: 'info',
+                title: 'Belum Ada Riwayat Sebelumnya',
+                message:
+                  'Belum ada kegiatan sebelumnya yang bisa dikembalikan (Undo). Untuk file .json, gunakan menu Cadangkan & Pulihkan.',
+              },
+            };
+          }
+
+          const target = list[0];
+          const currentSnap = buildSnapshotFromState(state, target.label);
+          const nextRedo = [currentSnap, ...(state.redoSnapshots || [])].slice(
+            0,
+            MAX_UNDO_SNAPSHOTS
+          );
+          const nextUndo = list.slice(1);
+
+          ok = true;
+          restoredLabel = target.label;
+          remainingUndo = nextUndo.length;
+
+          return {
+            profile: cloneForSnapshot(target.profile),
+            transactions: cloneForSnapshot(target.transactions),
+            pajakRows: cloneForSnapshot(target.pajakRows),
+            bangunanList: cloneForSnapshot(target.bangunanList),
+            absenTukangList: cloneForSnapshot(target.absenTukangList),
+            customBahanList: cloneForSnapshot(target.customBahanList),
+            undoSnapshots: nextUndo,
+            redoSnapshots: nextRedo,
+            toast: {
+              id: `toast-${Date.now()}`,
+              type: 'success',
+              title: 'Berhasil Kembali (Undo / Restore)',
+              message: `Dikembalikan ke kondisi "${restoredLabel}".${
+                remainingUndo > 0
+                  ? ` Masih ada ${remainingUndo} langkah sebelumnya.`
+                  : ' Sudah berada di langkah paling awal.'
+              }`,
+            },
+          };
+        });
+        return ok;
+      },
+      redoLastStep: () => {
+        let ok = false;
+        set((state) => {
+          const list = state.redoSnapshots || [];
+          if (list.length === 0) {
+            return {
+              toast: {
+                id: `toast-${Date.now()}`,
+                type: 'info',
+                title: 'Sudah di Kondisi Terbaru',
+                message: 'Tidak ada langkah maju (Redo) yang tersedia.',
+              },
+            };
+          }
+
+          const target = list[0];
+          const currentSnap = buildSnapshotFromState(state, target.label);
+          const nextUndo = [currentSnap, ...(state.undoSnapshots || [])].slice(
+            0,
+            MAX_UNDO_SNAPSHOTS
+          );
+          const nextRedo = list.slice(1);
+
+          ok = true;
+          return {
+            profile: cloneForSnapshot(target.profile),
+            transactions: cloneForSnapshot(target.transactions),
+            pajakRows: cloneForSnapshot(target.pajakRows),
+            bangunanList: cloneForSnapshot(target.bangunanList),
+            absenTukangList: cloneForSnapshot(target.absenTukangList),
+            customBahanList: cloneForSnapshot(target.customBahanList),
+            undoSnapshots: nextUndo,
+            redoSnapshots: nextRedo,
+            toast: {
+              id: `toast-${Date.now()}`,
+              type: 'success',
+              title: 'Berhasil Maju (Redo)',
+              message: `Dikembalikan ke langkah sesudah "${target.label}".`,
+            },
+          };
+        });
+        return ok;
+      },
+      deleteUndoSnapshot: (snapshotId) =>
+        set((state) => ({
+          undoSnapshots: (state.undoSnapshots || []).filter((s) => s.id !== snapshotId),
+        })),
+
+      // Rapikan Transaksi Lama ke Format Dinas Modal
+      isRapikanModalOpen: false,
+      openRapikanModal: () => set({ isRapikanModalOpen: true }),
+      closeRapikanModal: () => set({ isRapikanModalOpen: false }),
+      applyBatchDinasCleanup: (updates, options) =>
+        set((state) => {
+          if (!updates || updates.length === 0) return state;
+          const undoSnapshots = pushUndoSnapshot(
+            state,
+            `Sebelum Rapikan Format Dinas (${updates.length} transaksi)`
+          );
+          const updateMap = new Map(updates.map((u) => [u.id, u]));
+
+          const nextTransactions = state.transactions.map((tx) => {
+            const patch = updateMap.get(tx.id);
+            if (!patch) return tx;
+            const shouldUpdateNominal =
+              patch.pengeluaran !== undefined &&
+              patch.pengeluaran > 0 &&
+              tx.jenis === 'PENGELUARAN' &&
+              !isTarikTunaiOrSp2d(tx);
+
+            return {
+              ...tx,
+              uraian: patch.uraian,
+              penerima: patch.penerima,
+              pengeluaran: shouldUpdateNominal ? patch.pengeluaran! : tx.pengeluaran,
+            };
+          });
+
+          let nextPajakRows = state.pajakRows;
+          if (options?.updateLinkedTaxRows !== false && state.pajakRows.length > 0) {
+            const updatedTxById = new Map<string, Transaction>();
+            const updatedTxByBukti = new Map<string, Transaction>();
+            nextTransactions.forEach((tx) => {
+              if (updateMap.has(tx.id)) {
+                updatedTxById.set(tx.id, tx);
+                if (tx.nomorBukti) {
+                  updatedTxByBukti.set(tx.nomorBukti.trim(), tx);
+                }
+              }
+            });
+
+            nextPajakRows = state.pajakRows.map((p) => {
+              const matchedTx =
+                (p.linkedTxId ? updatedTxById.get(p.linkedTxId) : undefined) ||
+                (p.nomorBukti ? updatedTxByBukti.get(p.nomorBukti.trim()) : undefined);
+              if (!matchedTx) return p;
+
+              const updatedUraian = buildUpdatedLinkedPajakUraian(
+                p,
+                matchedTx.uraian,
+                matchedTx.penerima || ''
+              );
+
+              // Hitung ulang nominal pajak jika nilai pengeluaran/DPP transaksi induk berubah
+              const patch = updateMap.get(matchedTx.id);
+              const nominalChanged =
+                patch?.pengeluaran !== undefined &&
+                state.transactions.find((orig) => orig.id === matchedTx.id)?.pengeluaran !==
+                  matchedTx.pengeluaran;
+
+              if (nominalChanged && !p.isNihilTax) {
+                const detectedTaxes = detectTaxForTransaction(matchedTx);
+                const newTaxNominal = matchDetectedTaxNominal(p, detectedTaxes);
+                if (newTaxNominal !== null && newTaxNominal > 0) {
+                  return {
+                    ...p,
+                    uraian: updatedUraian,
+                    penerimaan: p.penerimaan > 0 ? newTaxNominal : 0,
+                    pengeluaran: p.pengeluaran > 0 && p.penerimaan === 0 ? newTaxNominal : p.pengeluaran,
+                  };
+                }
+              }
+
+              return {
+                ...p,
+                uraian: updatedUraian,
+              };
+            });
+          }
+
+          return {
+            transactions: nextTransactions,
+            pajakRows: nextPajakRows,
+            undoSnapshots,
+            redoSnapshots: [],
+            isRapikanModalOpen: false,
+          };
+        }),
       restoreBackupData: (payload: any) => {
         try {
           const data = payload?.data || payload;
           if (!data || !data.profile || !Array.isArray(data.transactions)) {
             return false;
           }
-          set({
+          set((state) => ({
+            undoSnapshots: pushUndoSnapshot(
+              state,
+              `Sebelum Restore JSON (${data.profile.namaSekolah || 'Backup'})`
+            ),
+            redoSnapshots: [],
             profile: {
               ...INITIAL_PROFILE,
               ...data.profile,
@@ -339,20 +760,23 @@ export const useLpjStore = create<LpjState>()(
                     ...r,
                     tanggal: formatToSlashDate(r.tanggal || ''),
                   }))
-                : SAMPLE_IMAGE_PAJAK_ROWS,
+                : data.transactions.length > 0
+                ? generatePajakRowsFromTransactions(data.transactions)
+                : [],
             bangunanList:
               Array.isArray(data.bangunanList) && data.bangunanList.length > 0
                 ? data.bangunanList
-                : INITIAL_BANGUNAN_LIST,
+                : EMPTY_BANGUNAN_LIST,
             selectedBangunanId: data.bangunanList?.[0]?.id || 'bangunan-1',
             absenTukangList:
               Array.isArray(data.absenTukangList) && data.absenTukangList.length > 0
                 ? data.absenTukangList
-                : INITIAL_ABSEN_DATA,
+                : createEmptyAbsenData(data.profile.namaSekolah || '', ''),
             selectedAbsenWeekId: data.absenTukangList?.[0]?.id || 'absen-minggu-4',
             customBahanList: Array.isArray(data.customBahanList) ? data.customBahanList : [],
+            isBlankReset: false,
             isBackupModalOpen: false,
-          });
+          }));
           return true;
         } catch {
           return false;
@@ -366,6 +790,8 @@ export const useLpjStore = create<LpjState>()(
             nextProfile.tanggalTutupBuku = formatToSlashDate(updatedProfile.tanggalTutupBuku);
           }
           return {
+            undoSnapshots: pushUndoSnapshot(state, 'Ubah Profil / Kop Laporan'),
+            redoSnapshots: [],
             profile: nextProfile,
             // Sync school and signatories to all absen periods
             absenTukangList: state.absenTukangList.map((week) => ({
@@ -389,6 +815,8 @@ export const useLpjStore = create<LpjState>()(
           const bulanLaporan = `${bulanUpper} ${tahun}`;
           const tanggalTutupBuku = getClosingDateForMonth(bulan, tahun);
           return {
+            undoSnapshots: pushUndoSnapshot(state, `Ubah Bulan Laporan (${bulan} ${tahun})`),
+            redoSnapshots: [],
             profile: {
               ...state.profile,
               bulanLaporan,
@@ -399,10 +827,20 @@ export const useLpjStore = create<LpjState>()(
           };
         }),
 
-      setPajakRows: (rows) => set({ pajakRows: rows }),
+      setPajakRows: (rows) =>
+        set((state) => ({
+          undoSnapshots: pushUndoSnapshot(state, 'Ubah Daftar BKU Pajak'),
+          redoSnapshots: [],
+          pajakRows: rows,
+        })),
 
       addPajakRow: (row) =>
         set((state) => ({
+          undoSnapshots: pushUndoSnapshot(
+            state,
+            `Tambah Baris Pajak (${row.nomorBukti || row.jenisPajak || 'Baru'})`
+          ),
+          redoSnapshots: [],
           pajakRows: [
             ...state.pajakRows,
             {
@@ -414,25 +852,41 @@ export const useLpjStore = create<LpjState>()(
         })),
 
       updatePajakRow: (id, updated) =>
-        set((state) => ({
-          pajakRows: state.pajakRows.map((r) =>
-            r.id === id
-              ? {
-                  ...r,
-                  ...updated,
-                  tanggal:
-                    updated.tanggal !== undefined
-                      ? formatToSlashDate(updated.tanggal)
-                      : r.tanggal,
-                }
-              : r
-          ),
-        })),
+        set((state) => {
+          const oldRow = state.pajakRows.find((r) => r.id === id);
+          return {
+            undoSnapshots: pushUndoSnapshot(
+              state,
+              `Edit Baris Pajak (${oldRow?.nomorBukti || oldRow?.jenisPajak || id})`
+            ),
+            redoSnapshots: [],
+            pajakRows: state.pajakRows.map((r) =>
+              r.id === id
+                ? {
+                    ...r,
+                    ...updated,
+                    tanggal:
+                      updated.tanggal !== undefined
+                        ? formatToSlashDate(updated.tanggal)
+                        : r.tanggal,
+                  }
+                : r
+            ),
+          };
+        }),
 
       deletePajakRow: (id) =>
-        set((state) => ({
-          pajakRows: state.pajakRows.filter((r) => r.id !== id),
-        })),
+        set((state) => {
+          const oldRow = state.pajakRows.find((r) => r.id === id);
+          return {
+            undoSnapshots: pushUndoSnapshot(
+              state,
+              `Hapus Baris Pajak (${oldRow?.nomorBukti || oldRow?.jenisPajak || id})`
+            ),
+            redoSnapshots: [],
+            pajakRows: state.pajakRows.filter((r) => r.id !== id),
+          };
+        }),
 
       movePajakRow: (id, direction) =>
         set((state) => {
@@ -444,23 +898,33 @@ export const useLpjStore = create<LpjState>()(
           const temp = next[idx];
           next[idx] = next[targetIdx];
           next[targetIdx] = temp;
-          return { pajakRows: next };
+          return {
+            undoSnapshots: pushUndoSnapshot(state, 'Geser Urutan Baris Pajak'),
+            redoSnapshots: [],
+            pajakRows: next,
+          };
         }),
 
       syncPajakFromTransactions: () =>
         set((state) => ({
+          undoSnapshots: pushUndoSnapshot(state, 'Sinkronisasi Ulang BKU Pajak'),
+          redoSnapshots: [],
           pajakRows: generatePajakRowsFromTransactions(state.transactions),
         })),
 
       cleanUntaxedPajakRows: () =>
         set((state) => ({
+          undoSnapshots: pushUndoSnapshot(state, 'Bersihkan Baris Non-Pajak'),
+          redoSnapshots: [],
           pajakRows: filterOnlyTaxableRows(state.pajakRows),
         })),
 
       loadSamplePajakRows: () =>
-        set({
+        set((state) => ({
+          undoSnapshots: pushUndoSnapshot(state, 'Muat Contoh Resmi Pajak'),
+          redoSnapshots: [],
           pajakRows: SAMPLE_IMAGE_PAJAK_ROWS,
-        }),
+        })),
 
       addTransaction: (newTxData, options) =>
         set((state) => {
@@ -518,6 +982,11 @@ export const useLpjStore = create<LpjState>()(
           const allTxs = sortTransactionsChronologically([...currentTxs, newTx]);
 
           return {
+            undoSnapshots: pushUndoSnapshot(
+              state,
+              `Tambah Transaksi (${newTx.nomorBukti || newTx.uraian.slice(0, 28)})`
+            ),
+            redoSnapshots: [],
             transactions: allTxs,
             isTransactionModalOpen: false,
             transactionToEdit: null,
@@ -590,6 +1059,11 @@ export const useLpjStore = create<LpjState>()(
           }));
 
           return {
+            undoSnapshots: pushUndoSnapshot(
+              state,
+              `Tambah Transaksi (${newTx.nomorBukti || newTx.uraian.slice(0, 28)})`
+            ),
+            redoSnapshots: [],
             transactions: allTxs,
             pajakRows:
               appendedTaxRows.length > 0
@@ -602,7 +1076,13 @@ export const useLpjStore = create<LpjState>()(
 
       markTaxRowAsPaid: (pajakRowId, { tanggalSetor, nomorBuktiSetor, nomorNtpn }) =>
         set((state) => {
-          const sourceRow = state.pajakRows.find((r) => r.id === pajakRowId);
+          const workingRows = materializeAutoMonthsForTaxIds(
+            state.pajakRows,
+            state.transactions,
+            [pajakRowId]
+          );
+          const sourceRow = workingRows.find((r) => r.id === pajakRowId);
+
           if (!sourceRow || sourceRow.penerimaan <= 0) return state;
 
           const cleanDate = formatToSlashDate(tanggalSetor);
@@ -634,7 +1114,7 @@ export const useLpjStore = create<LpjState>()(
             setorUraian = `Setor ${setorUraian}`;
           }
 
-          const updatedRows = state.pajakRows.map((r) =>
+          const updatedRows = workingRows.map((r) =>
             r.id === pajakRowId
               ? {
                   ...r,
@@ -643,6 +1123,46 @@ export const useLpjStore = create<LpjState>()(
                 }
               : r
           );
+
+          // Cek apakah sudah ada baris setor pasangan agar tidak ganda
+          const normJp = (val?: string) => (val || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+          const alreadyHasSetor = updatedRows.some(
+            (s) =>
+              s.id !== pajakRowId &&
+              s.pengeluaran === sourceRow!.penerimaan &&
+              (!sourceRow!.linkedTxId || !s.linkedTxId || s.linkedTxId === sourceRow!.linkedTxId) &&
+              (!normJp(sourceRow!.jenisPajak) ||
+                !normJp(s.jenisPajak) ||
+                normJp(sourceRow!.jenisPajak) === normJp(s.jenisPajak)) &&
+              s.statusSetor !== 'BELUM' &&
+              workingRows.filter(
+                (p) =>
+                  p.penerimaan === sourceRow!.penerimaan &&
+                  (!sourceRow!.linkedTxId || !p.linkedTxId || p.linkedTxId === sourceRow!.linkedTxId) &&
+                  (!normJp(sourceRow!.jenisPajak) ||
+                    !normJp(p.jenisPajak) ||
+                    normJp(sourceRow!.jenisPajak) === normJp(p.jenisPajak))
+              ).length <=
+                updatedRows.filter(
+                  (outR) =>
+                    outR.pengeluaran === sourceRow!.penerimaan &&
+                    (!sourceRow!.linkedTxId || !outR.linkedTxId || outR.linkedTxId === sourceRow!.linkedTxId) &&
+                    (!normJp(sourceRow!.jenisPajak) ||
+                      !normJp(outR.jenisPajak) ||
+                      normJp(sourceRow!.jenisPajak) === normJp(outR.jenisPajak))
+                ).length
+          );
+
+          if (alreadyHasSetor) {
+            return {
+              undoSnapshots: pushUndoSnapshot(
+                state,
+                `Setor Pajak (${sourceRow.nomorBukti || sourceRow.jenisPajak || 'Pajak'})`
+              ),
+              redoSnapshots: [],
+              pajakRows: updatedRows,
+            };
+          }
 
           const setorRow: PajakRowItem = {
             id: `pjk-setor-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
@@ -661,7 +1181,253 @@ export const useLpjStore = create<LpjState>()(
           };
 
           return {
+            undoSnapshots: pushUndoSnapshot(
+              state,
+              `Setor Pajak (${sourceRow.nomorBukti || sourceRow.jenisPajak || 'Pajak'})`
+            ),
+            redoSnapshots: [],
             pajakRows: [...updatedRows, setorRow],
+          };
+        }),
+
+      markTaxRowAsUnpaid: (pajakRowId) =>
+        set((state) => {
+          const workingRows = materializeAutoMonthsForTaxIds(
+            state.pajakRows,
+            state.transactions,
+            [pajakRowId]
+          );
+          const targetRow = workingRows.find((r) => r.id === pajakRowId);
+
+          if (!targetRow) return state;
+
+          const normJp = (val?: string) => (val || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+          // Jika user klik baris Setor/Pengeluaran, cari baris Pungutan pasangannya lalu hapus baris setornya
+          if (targetRow.pengeluaran > 0 && targetRow.penerimaan === 0) {
+            const partnerIdx = workingRows.findIndex((r) => {
+              if (r.id === targetRow!.id || r.penerimaan !== targetRow!.pengeluaran) return false;
+              if (targetRow!.linkedTxId && r.linkedTxId && targetRow!.linkedTxId !== r.linkedTxId) return false;
+              const jp1 = normJp(targetRow!.jenisPajak);
+              const jp2 = normJp(r.jenisPajak);
+              if (jp1 && jp2 && jp1 !== jp2) return false;
+              return true;
+            });
+
+            const nextRows = workingRows
+              .filter((r) => r.id !== targetRow!.id)
+              .map((r, i) =>
+                partnerIdx >= 0 && r.id === workingRows[partnerIdx].id
+                  ? {
+                      ...r,
+                      statusSetor: 'BELUM' as const,
+                      keteranganSetor: 'Belum setor',
+                    }
+                  : r
+              );
+            return {
+              undoSnapshots: pushUndoSnapshot(
+                state,
+                `Batalkan Setor Pajak (${targetRow.nomorBukti || targetRow.jenisPajak || 'Pajak'})`
+              ),
+              redoSnapshots: [],
+              pajakRows: nextRows,
+            };
+          }
+
+          // User klik baris Pungutan/Penerimaan -> tandai BELUM dan hapus 1 baris setor pasangannya (jika ada)
+          if (targetRow.penerimaan > 0 && !targetRow.isNihilTax) {
+            const targetIdx = workingRows.findIndex((r) => r.id === targetRow!.id);
+            const targetJp = normJp(targetRow.jenisPajak);
+
+            // Cari kandidat baris setor setelah/di mana saja dalam list
+            const matchSetorIdx = (startFrom: number) =>
+              workingRows.findIndex((s, idx) => {
+                if (idx < startFrom) return false;
+                if (s.id === targetRow!.id) return false;
+                if (s.pengeluaran !== targetRow!.penerimaan || s.penerimaan !== 0) return false;
+                const isSetorLike =
+                  s.isTaxRow ||
+                  /^(disetor|dibayarkan|setor)/i.test((s.uraian || '').trim());
+                if (!isSetorLike) return false;
+                if (targetRow!.linkedTxId && s.linkedTxId && targetRow!.linkedTxId !== s.linkedTxId) {
+                  return false;
+                }
+                const sJp = normJp(s.jenisPajak);
+                if (targetJp && sJp && targetJp !== sJp) return false;
+                return true;
+              });
+
+            let setorIdx = matchSetorIdx(targetIdx + 1);
+            if (setorIdx === -1) {
+              setorIdx = matchSetorIdx(0);
+            }
+
+            const nextRows = workingRows
+              .filter((_, idx) => idx !== setorIdx)
+              .map((r) =>
+                r.id === targetRow!.id
+                  ? {
+                      ...r,
+                      statusSetor: 'BELUM' as const,
+                      keteranganSetor: 'Belum setor',
+                    }
+                  : r
+              );
+
+            return {
+              undoSnapshots: pushUndoSnapshot(
+                state,
+                `Batalkan Setor Pajak (${targetRow.nomorBukti || targetRow.jenisPajak || 'Pajak'})`
+              ),
+              redoSnapshots: [],
+              pajakRows: nextRows,
+            };
+          }
+
+          return state;
+        }),
+
+      markMultipleTaxRowsStatus: (pajakRowIds, targetStatus, options) =>
+        set((state) => {
+          if (!pajakRowIds || pajakRowIds.length === 0) return state;
+          const workingRows = materializeAutoMonthsForTaxIds(
+            state.pajakRows,
+            state.transactions,
+            pajakRowIds
+          );
+
+          const normJp = (val?: string) => (val || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+          if (targetStatus === 'BELUM') {
+            const idSet = new Set(pajakRowIds);
+            const rowsToRemoveIds = new Set<string>();
+            const rowsToMarkBelumIds = new Set<string>();
+
+            workingRows.forEach((r, idx) => {
+              if (!idSet.has(r.id)) return;
+              if (r.pengeluaran > 0 && r.penerimaan === 0) {
+                rowsToRemoveIds.add(r.id);
+                const partner = workingRows.find((p) => {
+                  if (p.penerimaan !== r.pengeluaran) return false;
+                  if (r.linkedTxId && p.linkedTxId && r.linkedTxId !== p.linkedTxId) return false;
+                  const jp1 = normJp(r.jenisPajak);
+                  const jp2 = normJp(p.jenisPajak);
+                  if (jp1 && jp2 && jp1 !== jp2) return false;
+                  return true;
+                });
+                if (partner) rowsToMarkBelumIds.add(partner.id);
+              } else if (r.penerimaan > 0 && !r.isNihilTax) {
+                rowsToMarkBelumIds.add(r.id);
+                const rJp = normJp(r.jenisPajak);
+                const findPair = (startFrom: number) =>
+                  workingRows.find((s, sIdx) => {
+                    if (sIdx < startFrom || rowsToRemoveIds.has(s.id) || s.id === r.id) return false;
+                    if (s.pengeluaran !== r.penerimaan || s.penerimaan !== 0) return false;
+                    if (r.linkedTxId && s.linkedTxId && r.linkedTxId !== s.linkedTxId) return false;
+                    const sJp = normJp(s.jenisPajak);
+                    if (rJp && sJp && rJp !== sJp) return false;
+                    return s.isTaxRow || /^(disetor|dibayarkan|setor)/i.test((s.uraian || '').trim());
+                  });
+                const pair = findPair(idx + 1) || findPair(0);
+                if (pair) rowsToRemoveIds.add(pair.id);
+              }
+            });
+
+            return {
+              undoSnapshots: pushUndoSnapshot(
+                state,
+                `Tandai Belum Setor (${pajakRowIds.length} pajak)`
+              ),
+              redoSnapshots: [],
+              pajakRows: workingRows
+                .filter((r) => !rowsToRemoveIds.has(r.id))
+                .map((r) =>
+                  rowsToMarkBelumIds.has(r.id)
+                    ? { ...r, statusSetor: 'BELUM' as const, keteranganSetor: 'Belum setor' }
+                    : r
+                ),
+            };
+          }
+
+          // targetStatus === 'SUDAH'
+          const idSet = new Set(pajakRowIds);
+          const cleanDateOverride = options?.tanggalSetor
+            ? formatToSlashDate(options.tanggalSetor)
+            : undefined;
+          let bpnOffset = 0;
+          let bpdOffset = 0;
+          const appendedSetorRows: PajakRowItem[] = [];
+
+          const updatedRows = workingRows.map((r) => {
+            if (!idSet.has(r.id) || r.penerimaan <= 0 || r.isNihilTax) return r;
+
+            const rJp = normJp(r.jenisPajak);
+            const hasPair =
+              r.statusSetor !== 'BELUM' &&
+              workingRows.some((s) => {
+                if (s.id === r.id || s.pengeluaran !== r.penerimaan || s.penerimaan !== 0) return false;
+                if (r.linkedTxId && s.linkedTxId && r.linkedTxId !== s.linkedTxId) return false;
+                const sJp = normJp(s.jenisPajak);
+                if (rJp && sJp && rJp !== sJp) return false;
+                return true;
+              });
+
+            if (!hasPair) {
+              const tglSetor = cleanDateOverride || formatToSlashDate(r.tanggal);
+              const isDaerah =
+                rJp.includes('DAERAH') ||
+                rJp.includes('PBJT') ||
+                r.uraian.toLowerCase().includes('pbjt') ||
+                r.uraian.toLowerCase().includes('pajak daerah');
+              const noBukti = isDaerah
+                ? getNextDinasBuktiNumber('BPD', tglSetor, state.transactions, [...workingRows, ...appendedSetorRows], bpdOffset++)
+                : getNextDinasBuktiNumber('BPN', tglSetor, state.transactions, [...workingRows, ...appendedSetorRows], bpnOffset++);
+
+              let setorUraian = r.uraian
+                .replace(/^pungutan\s+/i, 'Setor ')
+                .replace(/^potongan\s+/i, 'Setor ')
+                .replace(/^diterima\s+/i, 'Setor ')
+                .replace(/\s*\(memiliki SKA\)/i, '')
+                .replace(/\s*\(non-SKA\)/i, '')
+                .replace(/\s*\(5%\s*x\s*50%[^)]*\)/i, '')
+                .replace(/\s{2,}/g, ' ')
+                .trim();
+              if (!/^setor\s/i.test(setorUraian)) {
+                setorUraian = `Setor ${setorUraian}`;
+              }
+
+              appendedSetorRows.push({
+                id: `pjk-setor-${Date.now()}-${appendedSetorRows.length}-${Math.random().toString(36).substring(2, 6)}`,
+                tanggal: tglSetor,
+                nomorBukti: noBukti,
+                uraian: setorUraian,
+                penerimaan: 0,
+                pengeluaran: r.penerimaan,
+                isTaxRow: true,
+                jenisPajak: r.jenisPajak,
+                jenisBuktiPajak: isDaerah ? 'NTPD' : 'NTPN',
+                nomorBuktiPajak: '-',
+                statusSetor: 'SUDAH',
+                linkedTxId: r.linkedTxId,
+                metodeSumber: r.metodeSumber,
+              });
+            }
+
+            return {
+              ...r,
+              statusSetor: 'SUDAH' as const,
+              keteranganSetor: undefined,
+            };
+          });
+
+          return {
+            undoSnapshots: pushUndoSnapshot(
+              state,
+              `Tandai Sudah Setor (${pajakRowIds.length} pajak)`
+            ),
+            redoSnapshots: [],
+            pajakRows: [...updatedRows, ...appendedSetorRows],
           };
         }),
 
@@ -716,8 +1482,14 @@ export const useLpjStore = create<LpjState>()(
           );
 
           const allTxs = sortTransactionsChronologically(updatedList);
+          const targetOld = state.transactions.find((tx) => tx.id === id);
 
           return {
+            undoSnapshots: pushUndoSnapshot(
+              state,
+              `Edit Transaksi (${targetOld?.nomorBukti || id})`
+            ),
+            redoSnapshots: [],
             transactions: allTxs,
             isTransactionModalOpen: false,
             transactionToEdit: null,
@@ -725,14 +1497,22 @@ export const useLpjStore = create<LpjState>()(
         }),
 
       deleteTransaction: (id) =>
-        set((state) => ({
-          transactions: state.transactions.filter((tx) => tx.id !== id),
-          pajakRows: state.pajakRows.filter((r) => r.linkedTxId !== id),
-          selectedTransactionIdForKwitansi:
-            state.selectedTransactionIdForKwitansi === id
-              ? state.transactions.find((tx) => tx.id !== id)?.id || null
-              : state.selectedTransactionIdForKwitansi,
-        })),
+        set((state) => {
+          const target = state.transactions.find((tx) => tx.id === id);
+          return {
+            undoSnapshots: pushUndoSnapshot(
+              state,
+              `Hapus Transaksi (${target?.nomorBukti || id})`
+            ),
+            redoSnapshots: [],
+            transactions: state.transactions.filter((tx) => tx.id !== id),
+            pajakRows: state.pajakRows.filter((r) => r.linkedTxId !== id),
+            selectedTransactionIdForKwitansi:
+              state.selectedTransactionIdForKwitansi === id
+                ? state.transactions.find((tx) => tx.id !== id)?.id || null
+                : state.selectedTransactionIdForKwitansi,
+          };
+        }),
 
       deleteMultipleTransactions: (ids) =>
         set((state) => {
@@ -743,6 +1523,11 @@ export const useLpjStore = create<LpjState>()(
             : state.selectedTransactionIdForKwitansi;
 
           return {
+            undoSnapshots: pushUndoSnapshot(
+              state,
+              `Hapus Massal (${ids.length} transaksi)`
+            ),
+            redoSnapshots: [],
             transactions: remaining,
             pajakRows: state.pajakRows.filter((r) => !r.linkedTxId || !idSet.has(r.linkedTxId)),
             selectedTransactionIdForKwitansi: nextSelectedKwitansi,
@@ -785,7 +1570,14 @@ export const useLpjStore = create<LpjState>()(
             newTransactions[targetIndex] = currentTx;
           }
 
-          return { transactions: newTransactions };
+          return {
+            undoSnapshots: pushUndoSnapshot(
+              state,
+              `Geser Urutan (${currentTx.nomorBukti || id})`
+            ),
+            redoSnapshots: [],
+            transactions: newTransactions,
+          };
         }),
 
       swapTransactionNomorBukti: (idA, idB, options) =>
@@ -820,7 +1612,14 @@ export const useLpjStore = create<LpjState>()(
             newTransactions[idxB] = newTxB;
           }
 
-          return { transactions: newTransactions };
+          return {
+            undoSnapshots: pushUndoSnapshot(
+              state,
+              `Tukar No. Bukti (${txA.nomorBukti || idA} ↔ ${txB.nomorBukti || idB})`
+            ),
+            redoSnapshots: [],
+            transactions: newTransactions,
+          };
         }),
 
       insertAndShiftBku: ({
@@ -840,6 +1639,11 @@ export const useLpjStore = create<LpjState>()(
               t.id === targetTxId ? { ...t, nomorBukti: newNomorBukti } : t
             );
             return {
+              undoSnapshots: pushUndoSnapshot(
+                state,
+                `Sisipkan / Ubah No. Bukti (${newNomorBukti})`
+              ),
+              redoSnapshots: [],
               transactions: sortChronologically
                 ? sortTransactionsChronologically(updated)
                 : updated,
@@ -887,7 +1691,14 @@ export const useLpjStore = create<LpjState>()(
             updatedList = sortTransactionsChronologically(updatedList);
           }
 
-          return { transactions: updatedList };
+          return {
+            undoSnapshots: pushUndoSnapshot(
+              state,
+              `Sisipkan & Geser BKU (${formattedTargetNo})`
+            ),
+            redoSnapshots: [],
+            transactions: updatedList,
+          };
         }),
 
       harmonizeAllBkuDates: () =>
@@ -920,7 +1731,11 @@ export const useLpjStore = create<LpjState>()(
             return tx;
           });
 
-          return { transactions: sortTransactionsChronologically(harmonized) };
+          return {
+            undoSnapshots: pushUndoSnapshot(state, 'Selaraskan Tanggal BKU'),
+            redoSnapshots: [],
+            transactions: sortTransactionsChronologically(harmonized),
+          };
         }),
 
       renumberBku: (params) =>
@@ -966,7 +1781,11 @@ export const useLpjStore = create<LpjState>()(
             })
           );
 
-          return { transactions: newTransactions };
+          return {
+            undoSnapshots: pushUndoSnapshot(state, 'Urutkan Ulang Nomor BKU'),
+            redoSnapshots: [],
+            transactions: newTransactions,
+          };
         }),
 
       openSwapRenumberModal: (txIdA, txIdB, defaultTab) =>
@@ -1051,6 +1870,8 @@ export const useLpjStore = create<LpjState>()(
         set((state) => {
           const nextVal = !state.profile.tampilkanTarikTunaiDiBku;
           return {
+            undoSnapshots: pushUndoSnapshot(state, 'Ubah Tampilan Tarik Tunai BKU'),
+            redoSnapshots: [],
             profile: {
               ...state.profile,
               tampilkanTarikTunaiDiBku: nextVal,
@@ -1066,18 +1887,38 @@ export const useLpjStore = create<LpjState>()(
           };
         }),
 
-      resetToInitialData: () =>
-        set({
-          profile: INITIAL_PROFILE,
-          transactions: INITIAL_TRANSACTIONS,
-          pajakRows: SAMPLE_IMAGE_PAJAK_ROWS,
-          selectedTransactionIdForKwitansi: 'tx-15',
-          bangunanList: INITIAL_BANGUNAN_LIST,
+      resetToInitialData: () => {
+        try {
+          if (typeof localStorage !== 'undefined') {
+            localStorage.removeItem('lpj_custom_jenis_pajak_v1');
+          }
+        } catch {
+          // ignore storage access errors
+        }
+        set(() => ({
+          isBlankReset: true,
+          undoSnapshots: [],
+          redoSnapshots: [],
+          profile: { ...EMPTY_PROFILE },
+          transactions: [],
+          pajakRows: [],
+          activeTab: 'dashboard',
+          selectedTransactionIdForKwitansi: null,
+          selectedMonthFilter: 'ALL',
+          bangunanList: EMPTY_BANGUNAN_LIST.map((b) => ({ ...b })),
           selectedBangunanId: 'bangunan-1',
-          absenTukangList: INITIAL_ABSEN_DATA,
+          absenTukangList: createEmptyAbsenData(EMPTY_PROFILE.namaSekolah, ''),
           selectedAbsenWeekId: 'absen-minggu-4',
           customBahanList: [],
-        }),
+          toast: {
+            id: `toast-${Date.now()}`,
+            type: 'success',
+            title: 'Semua Data Berhasil Dihapus',
+            message:
+              'Seluruh transaksi, BKU pajak, daftar tukang, riwayat undo, dan identitas sekolah telah dikosongkan total. Aplikasi siap digunakan dari awal atau dibagikan.',
+          },
+        }));
+      },
 
       // Reducer Bangunan Proyek
       setSelectedBangunanId: (id) =>
@@ -1088,9 +1929,13 @@ export const useLpjStore = create<LpjState>()(
           );
           if (weeksForBangunan.length === 0) {
             const b = state.bangunanList.find((item) => item.id === id);
-            let defaultWorkers = DEFAULT_WORKERS_BANGUNAN_1;
-            if (id === 'bangunan-2') defaultWorkers = DEFAULT_WORKERS_BANGUNAN_2;
-            else if (id === 'bangunan-3') defaultWorkers = DEFAULT_WORKERS_BANGUNAN_3;
+            let defaultWorkers: PekerjaTukang[] = state.isBlankReset
+              ? []
+              : DEFAULT_WORKERS_BANGUNAN_1;
+            if (!state.isBlankReset) {
+              if (id === 'bangunan-2') defaultWorkers = DEFAULT_WORKERS_BANGUNAN_2;
+              else if (id === 'bangunan-3') defaultWorkers = DEFAULT_WORKERS_BANGUNAN_3;
+            }
             const generated = createDefaultWeeksForBangunan(id, b?.nama || 'Pekerjaan Bangunan', defaultWorkers);
             updatedAbsenList = [...updatedAbsenList, ...generated];
             weeksForBangunan = generated;
@@ -1126,7 +1971,7 @@ export const useLpjStore = create<LpjState>()(
             createdAt: new Date().toISOString(),
           };
 
-          // Ambil daftar pekerja tukang dari donor atau default
+          // Ambil daftar pekerja tukang dari donor atau default (kecuali dalam mode blank reset)
           let donorWorkers: PekerjaTukang[] = [];
           if (copyWorkersFromBangunanId) {
             const donorWeek = state.absenTukangList.find(
@@ -1136,7 +1981,7 @@ export const useLpjStore = create<LpjState>()(
               donorWorkers = donorWeek.pekerja;
             }
           }
-          if (donorWorkers.length === 0) {
+          if (donorWorkers.length === 0 && !state.isBlankReset) {
             donorWorkers = DEFAULT_WORKERS_BANGUNAN_2;
           }
 
@@ -1153,6 +1998,8 @@ export const useLpjStore = create<LpjState>()(
           const allWeeks = createDefaultWeeksForBangunan(newId, newBangunan.nama, clonedPekerja);
 
           return {
+            undoSnapshots: pushUndoSnapshot(state, `Tambah Bangunan (${newBangunan.nama})`),
+            redoSnapshots: [],
             bangunanList: [...state.bangunanList, newBangunan],
             selectedBangunanId: newId,
             absenTukangList: [...state.absenTukangList, ...allWeeks],
@@ -1164,6 +2011,8 @@ export const useLpjStore = create<LpjState>()(
 
       updateBangunan: (id, updates) =>
         set((state) => ({
+          undoSnapshots: pushUndoSnapshot(state, 'Ubah Data Bangunan'),
+          redoSnapshots: [],
           bangunanList: state.bangunanList.map((b) =>
             b.id === id ? { ...b, ...updates } : b
           ),
@@ -1191,6 +2040,8 @@ export const useLpjStore = create<LpjState>()(
             (w) => (w.bangunanId || 'bangunan-1') === nextSelectedId
           );
           return {
+            undoSnapshots: pushUndoSnapshot(state, 'Hapus Bangunan'),
+            redoSnapshots: [],
             bangunanList: remaining,
             selectedBangunanId: nextSelectedId,
             absenTukangList: state.absenTukangList.filter(
@@ -1215,6 +2066,8 @@ export const useLpjStore = create<LpjState>()(
 
       toggleHariLibur: (absenId, day) =>
         set((state) => ({
+          undoSnapshots: pushUndoSnapshot(state, 'Ubah Hari Libur Tukang'),
+          redoSnapshots: [],
           absenTukangList: state.absenTukangList.map((week) => {
             if (week.id !== absenId) return week;
             const currentLibur = week.hariLibur || [];
@@ -1231,6 +2084,8 @@ export const useLpjStore = create<LpjState>()(
 
       setAllWorkersDayAttendance: (absenId, day, val) =>
         set((state) => ({
+          undoSnapshots: pushUndoSnapshot(state, 'Ubah Absensi Massal Tukang'),
+          redoSnapshots: [],
           absenTukangList: state.absenTukangList.map((week) => {
             if (week.id !== absenId) return week;
             return {
@@ -1248,6 +2103,8 @@ export const useLpjStore = create<LpjState>()(
 
       updateAbsenMingguanHeader: (id, updated) =>
         set((state) => ({
+          undoSnapshots: pushUndoSnapshot(state, 'Ubah Header Absen Tukang'),
+          redoSnapshots: [],
           absenTukangList: state.absenTukangList.map((week) =>
             week.id === id ? { ...week, ...updated } : week
           ),
@@ -1255,6 +2112,8 @@ export const useLpjStore = create<LpjState>()(
 
       updatePekerjaAttendance: (absenId, pekerjaId, day, val) =>
         set((state) => ({
+          undoSnapshots: pushUndoSnapshot(state, 'Ubah Absen Harian Tukang'),
+          redoSnapshots: [],
           absenTukangList: state.absenTukangList.map((week) => {
             if (week.id !== absenId) return week;
             return {
@@ -1277,6 +2136,8 @@ export const useLpjStore = create<LpjState>()(
         set((state) => {
           const clamped = Math.max(0, Math.min(7, totalDays));
           return {
+            undoSnapshots: pushUndoSnapshot(state, 'Ubah Total Hari Kerja Tukang'),
+            redoSnapshots: [],
             absenTukangList: state.absenTukangList.map((week) => {
               if (week.id !== absenId) return week;
               return {
@@ -1343,6 +2204,8 @@ export const useLpjStore = create<LpjState>()(
 
           // Tambahkan ke SEMUA periode pada bangunan yang sama agar seragam
           return {
+            undoSnapshots: pushUndoSnapshot(state, `Tambah Tukang (${cleanName})`),
+            redoSnapshots: [],
             absenTukangList: state.absenTukangList.map((week) => {
               if ((week.bangunanId || 'bangunan-1') !== targetBangunanId) return week;
 
@@ -1383,6 +2246,8 @@ export const useLpjStore = create<LpjState>()(
           const oldName = targetWorker?.nama.toUpperCase();
 
           return {
+            undoSnapshots: pushUndoSnapshot(state, `Ubah Info Tukang (${targetWorker?.nama || pekerjaId})`),
+            redoSnapshots: [],
             absenTukangList: state.absenTukangList.map((week) => {
               if ((week.bangunanId || 'bangunan-1') !== targetBangunanId) return week;
               return {
@@ -1408,6 +2273,8 @@ export const useLpjStore = create<LpjState>()(
           const oldName = targetWorker?.nama.toUpperCase();
 
           return {
+            undoSnapshots: pushUndoSnapshot(state, `Hapus Tukang (${targetWorker?.nama || pekerjaId})`),
+            redoSnapshots: [],
             absenTukangList: state.absenTukangList.map((week) => {
               if ((week.bangunanId || 'bangunan-1') !== targetBangunanId) return week;
               return {
@@ -1425,6 +2292,8 @@ export const useLpjStore = create<LpjState>()(
           const oldUpper = oldName.trim().toUpperCase();
           const newNameClean = updated.nama.trim().toUpperCase();
           return {
+            undoSnapshots: pushUndoSnapshot(state, `Ubah Data Tukang (${oldUpper})`),
+            redoSnapshots: [],
             absenTukangList: state.absenTukangList.map((week) => ({
               ...week,
               pekerja: sortWorkersByRoleHierarchy(
@@ -1451,6 +2320,8 @@ export const useLpjStore = create<LpjState>()(
         set((state) => {
           const targets = new Set(workerNames.map((n) => n.trim().toUpperCase()));
           return {
+            undoSnapshots: pushUndoSnapshot(state, `Hapus ${workerNames.length} Tukang`),
+            redoSnapshots: [],
             absenTukangList: state.absenTukangList.map((week) => ({
               ...week,
               pekerja: week.pekerja.filter(
@@ -1464,6 +2335,8 @@ export const useLpjStore = create<LpjState>()(
         set((state) => {
           const targets = new Set(workerNames.map((n) => n.trim().toUpperCase()));
           return {
+            undoSnapshots: pushUndoSnapshot(state, `Ubah Upah ${workerNames.length} Tukang`),
+            redoSnapshots: [],
             absenTukangList: state.absenTukangList.map((week) => ({
               ...week,
               pekerja: week.pekerja.map((p) => {
@@ -1480,6 +2353,8 @@ export const useLpjStore = create<LpjState>()(
         set((state) => {
           const targets = new Set(workerNames.map((n) => n.trim().toUpperCase()));
           return {
+            undoSnapshots: pushUndoSnapshot(state, `Ubah Data ${workerNames.length} Tukang`),
+            redoSnapshots: [],
             absenTukangList: state.absenTukangList.map((week) => ({
               ...week,
               pekerja: sortWorkersByRoleHierarchy(
@@ -1502,6 +2377,8 @@ export const useLpjStore = create<LpjState>()(
 
       reorderAllWorkersByRole: () =>
         set((state) => ({
+          undoSnapshots: pushUndoSnapshot(state, 'Urutkan Posisi Tukang'),
+          redoSnapshots: [],
           absenTukangList: state.absenTukangList.map((week) => ({
             ...week,
             pekerja: sortWorkersByRoleHierarchy(week.pekerja || []),
@@ -1559,6 +2436,8 @@ export const useLpjStore = create<LpjState>()(
           }
 
           return {
+            undoSnapshots: pushUndoSnapshot(state, 'Sinkron Jadwal DAK Fisik'),
+            redoSnapshots: [],
             absenTukangList: updatedList,
           };
         }),
@@ -1623,6 +2502,8 @@ export const useLpjStore = create<LpjState>()(
           };
 
           return {
+            undoSnapshots: pushUndoSnapshot(state, `Tambah Periode Absen ${weekNum}`),
+            redoSnapshots: [],
             absenTukangList: [...state.absenTukangList, newWeek],
             selectedAbsenWeekId: newId,
           };
@@ -1630,6 +2511,8 @@ export const useLpjStore = create<LpjState>()(
 
       addCustomBahan: (item) =>
         set((state) => ({
+          undoSnapshots: pushUndoSnapshot(state, `Tambah Bahan (${item.namaBarang})`),
+          redoSnapshots: [],
           customBahanList: [
             ...state.customBahanList,
             {
@@ -1641,6 +2524,8 @@ export const useLpjStore = create<LpjState>()(
 
       deleteCustomBahan: (id) =>
         set((state) => ({
+          undoSnapshots: pushUndoSnapshot(state, 'Hapus Bahan Custom'),
+          redoSnapshots: [],
           customBahanList: state.customBahanList.filter((b) => b.id !== id),
         })),
 
@@ -1724,6 +2609,8 @@ export const useLpjStore = create<LpjState>()(
           });
 
           return {
+            undoSnapshots: pushUndoSnapshot(state, `Ubah Harga Bahan (${namaBarang})`),
+            redoSnapshots: [],
             transactions: updatedTransactions,
             customBahanList: updatedCustomBahan,
           };
@@ -1745,11 +2632,13 @@ export const useLpjStore = create<LpjState>()(
           });
         }
         if (persistedState) {
+          const isBlankReset = Boolean(persistedState.isBlankReset);
           if (persistedState.profile) {
             persistedState.profile.tanggalTutupBuku = formatToSlashDate(
-              persistedState.profile.tanggalTutupBuku || INITIAL_PROFILE.tanggalTutupBuku
+              persistedState.profile.tanggalTutupBuku ||
+                (isBlankReset ? EMPTY_PROFILE.tanggalTutupBuku : INITIAL_PROFILE.tanggalTutupBuku)
             );
-            if (!persistedState.profile.namaPelaksana) {
+            if (!persistedState.profile.namaPelaksana && !isBlankReset) {
               persistedState.profile.namaPelaksana = INITIAL_PROFILE.namaPelaksana;
             }
           }
@@ -1759,27 +2648,36 @@ export const useLpjStore = create<LpjState>()(
               tanggal: formatToSlashDate(tx.tanggal || ''),
             }));
           }
-          const needsBimtekTaxUpgrade =
-            !Array.isArray(persistedState.pajakRows) ||
-            persistedState.pajakRows.length === 0 ||
-            persistedState.pajakRows.some(
-              (r: any) =>
-                (r.id && r.id.startsWith('pjk-img-')) ||
-                (r.id && r.id.startsWith('pjk-tax-out-') && !r.nomorBukti) ||
-                (r.id && r.id.startsWith('pjk-tax-in-tx-10-') && r.penerimaan === 838200)
-            );
-          if (needsBimtekTaxUpgrade) {
-            persistedState.pajakRows = generatePajakRowsFromTransactions(
-              persistedState.transactions || INITIAL_TRANSACTIONS
-            );
+          if (!isBlankReset) {
+            const needsBimtekTaxUpgrade =
+              !Array.isArray(persistedState.pajakRows) ||
+              persistedState.pajakRows.length === 0 ||
+              persistedState.pajakRows.some(
+                (r: any) =>
+                  (r.id && r.id.startsWith('pjk-img-')) ||
+                  (r.id && r.id.startsWith('pjk-tax-out-') && !r.nomorBukti) ||
+                  (r.id && r.id.startsWith('pjk-tax-in-tx-10-') && r.penerimaan === 838200)
+              );
+            if (needsBimtekTaxUpgrade) {
+              persistedState.pajakRows = generatePajakRowsFromTransactions(
+                persistedState.transactions || INITIAL_TRANSACTIONS
+              );
+            } else {
+              persistedState.pajakRows = persistedState.pajakRows.map((r: any) => ({
+                ...r,
+                tanggal: formatToSlashDate(r.tanggal || ''),
+              }));
+            }
           } else {
-            persistedState.pajakRows = persistedState.pajakRows.map((r: any) => ({
-              ...r,
-              tanggal: formatToSlashDate(r.tanggal || ''),
-            }));
+            persistedState.pajakRows = Array.isArray(persistedState.pajakRows)
+              ? persistedState.pajakRows.map((r: any) => ({
+                  ...r,
+                  tanggal: formatToSlashDate(r.tanggal || ''),
+                }))
+              : [];
           }
           if (!Array.isArray(persistedState.bangunanList) || persistedState.bangunanList.length === 0) {
-            persistedState.bangunanList = INITIAL_BANGUNAN_LIST;
+            persistedState.bangunanList = isBlankReset ? EMPTY_BANGUNAN_LIST : INITIAL_BANGUNAN_LIST;
           }
           if (!persistedState.selectedBangunanId) {
             persistedState.selectedBangunanId = 'bangunan-1';
@@ -1820,7 +2718,7 @@ export const useLpjStore = create<LpjState>()(
                 });
               }
             }
-            if (!seen.has('absen-minggu-4')) {
+            if (!seen.has('absen-minggu-4') && !isBlankReset) {
               deduplicated.unshift(DEFAULT_ABSEN_MINGGU_4);
             }
             persistedState.absenTukangList = deduplicated;
@@ -1833,11 +2731,13 @@ export const useLpjStore = create<LpjState>()(
       },
       onRehydrateStorage: () => (state) => {
         if (state) {
+          const isBlankReset = Boolean(state.isBlankReset);
           if (state.profile) {
             state.profile.tanggalTutupBuku = formatToSlashDate(
-              state.profile.tanggalTutupBuku || INITIAL_PROFILE.tanggalTutupBuku
+              state.profile.tanggalTutupBuku ||
+                (isBlankReset ? EMPTY_PROFILE.tanggalTutupBuku : INITIAL_PROFILE.tanggalTutupBuku)
             );
-            if (!state.profile.namaPelaksana) {
+            if (!state.profile.namaPelaksana && !isBlankReset) {
               state.profile.namaPelaksana = INITIAL_PROFILE.namaPelaksana;
             }
             state.profile.tampilkanTarikTunaiDiBku = true;
@@ -1883,25 +2783,34 @@ export const useLpjStore = create<LpjState>()(
               })
             );
           }
-          const needsBimtekTaxUpgrade =
-            !Array.isArray(state.pajakRows) ||
-            state.pajakRows.length === 0 ||
-            state.pajakRows.some(
-              (r) =>
-                (r.id && r.id.startsWith('pjk-img-')) ||
-                (r.id && r.id.startsWith('pjk-tax-out-') && !r.nomorBukti) ||
-                (r.id && r.id.startsWith('pjk-tax-in-tx-10-') && r.penerimaan === 838200)
-            );
-          if (needsBimtekTaxUpgrade) {
-            state.pajakRows = generatePajakRowsFromTransactions(state.transactions || INITIAL_TRANSACTIONS);
+          if (!isBlankReset) {
+            const needsBimtekTaxUpgrade =
+              !Array.isArray(state.pajakRows) ||
+              state.pajakRows.length === 0 ||
+              state.pajakRows.some(
+                (r) =>
+                  (r.id && r.id.startsWith('pjk-img-')) ||
+                  (r.id && r.id.startsWith('pjk-tax-out-') && !r.nomorBukti) ||
+                  (r.id && r.id.startsWith('pjk-tax-in-tx-10-') && r.penerimaan === 838200)
+              );
+            if (needsBimtekTaxUpgrade) {
+              state.pajakRows = generatePajakRowsFromTransactions(state.transactions || INITIAL_TRANSACTIONS);
+            } else {
+              state.pajakRows = state.pajakRows.map((r) => ({
+                ...r,
+                tanggal: formatToSlashDate(r.tanggal || ''),
+              }));
+            }
           } else {
-            state.pajakRows = state.pajakRows.map((r) => ({
-              ...r,
-              tanggal: formatToSlashDate(r.tanggal || ''),
-            }));
+            state.pajakRows = Array.isArray(state.pajakRows)
+              ? state.pajakRows.map((r) => ({
+                  ...r,
+                  tanggal: formatToSlashDate(r.tanggal || ''),
+                }))
+              : [];
           }
           if (!Array.isArray(state.bangunanList) || state.bangunanList.length === 0) {
-            state.bangunanList = INITIAL_BANGUNAN_LIST;
+            state.bangunanList = isBlankReset ? EMPTY_BANGUNAN_LIST : INITIAL_BANGUNAN_LIST;
           }
           if (!state.selectedBangunanId) {
             state.selectedBangunanId = 'bangunan-1';
@@ -1965,16 +2874,18 @@ export const useLpjStore = create<LpjState>()(
             for (const b of state.bangunanList) {
               const bWeeks = deduplicated.filter((w) => (w.bangunanId || 'bangunan-1') === b.id);
               if (bWeeks.length === 0) {
-                let defaultWorkers = DEFAULT_WORKERS_BANGUNAN_1;
-                if (b.id === 'bangunan-2') defaultWorkers = DEFAULT_WORKERS_BANGUNAN_2;
-                else if (b.id === 'bangunan-3') defaultWorkers = DEFAULT_WORKERS_BANGUNAN_3;
+                let defaultWorkers: PekerjaTukang[] = isBlankReset ? [] : DEFAULT_WORKERS_BANGUNAN_1;
+                if (!isBlankReset) {
+                  if (b.id === 'bangunan-2') defaultWorkers = DEFAULT_WORKERS_BANGUNAN_2;
+                  else if (b.id === 'bangunan-3') defaultWorkers = DEFAULT_WORKERS_BANGUNAN_3;
+                }
                 const generated = createDefaultWeeksForBangunan(b.id, b.nama, defaultWorkers);
                 deduplicated.push(...generated);
                 hasDuplicates = true;
               }
             }
 
-            if (!seen.has('absen-minggu-4')) {
+            if (!seen.has('absen-minggu-4') && !isBlankReset) {
               deduplicated.unshift(DEFAULT_ABSEN_MINGGU_4);
               hasDuplicates = true;
             }

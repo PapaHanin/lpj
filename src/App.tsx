@@ -13,7 +13,9 @@ import { ProfileModal } from './components/ProfileModal';
 import { PrintAssistantModal } from './components/PrintAssistantModal';
 import { SwapAndRenumberModal } from './components/SwapAndRenumberModal';
 import { BackupRestoreModal } from './components/BackupRestoreModal';
+import { RapikanTransaksiModal } from './components/RapikanTransaksiModal';
 import { NotaDetailModal } from './components/NotaDetailModal';
+import { GuideModal } from './components/GuideModal';
 import { ToastNotification } from './components/ToastNotification';
 
 export default function App() {
@@ -47,7 +49,7 @@ export default function App() {
         <footer className="bg-[#12031e]/90 border-t border-amber-400/20 py-4 mt-auto print:hidden">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-purple-300">
             <div className="flex items-center space-x-2">
-              <span className="font-extrabold text-amber-400">Ah Beres</span>
+              <span className="font-extrabold text-amber-400">LPJ REVITALISASI</span>
               <span>•</span>
               <span className="text-purple-200">Aplikasi LPJ DAK Fisik Pembangunan & Rehab Sekolah</span>
             </div>
@@ -66,7 +68,9 @@ export default function App() {
       <PrintAssistantModal />
       <SwapAndRenumberModal />
       <BackupRestoreModal />
+      <RapikanTransaksiModal />
       <NotaDetailModal />
+      <GuideModal />
       <ToastNotification />
     </div>
   );

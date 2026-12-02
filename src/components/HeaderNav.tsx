@@ -56,7 +56,7 @@ export const HeaderNav: React.FC = () => {
             <div>
               <div className="flex items-center space-x-2">
                 <span className="font-extrabold text-lg tracking-tight text-slate-900">
-                  Ah Beres
+                  LPJ REVITALISASI
                 </span>
                 <span className="bg-emerald-100 text-emerald-800 text-[11px] font-semibold px-2 py-0.5 rounded-full">
                   DAK Fisik Sekolah
@@ -112,13 +112,9 @@ export const HeaderNav: React.FC = () => {
 
             <button
               id="btn-reset-data"
-              onClick={() => {
-                if (window.confirm('Kembalikan data ke contoh standar DAK SD INPRES 2 PALASA?')) {
-                  resetToInitialData();
-                }
-              }}
-              className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-all"
-              title="Reset ke Contoh Standar"
+              onClick={() => resetToInitialData()}
+              className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-all cursor-pointer"
+              title="Reset Semua Data"
             >
               <RotateCcw className="w-4 h-4" />
             </button>
