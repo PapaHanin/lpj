@@ -1180,8 +1180,8 @@ export function groupPajakRowsByMonthlyBooks(
     let monthPengeluaranPajak = 0;
     let monthBelanjaBruto = 0;
 
-    // Jika ada sisa saldo pajak dari bulan sebelumnya (> 0), sertakan baris saldo awal bulan
-    if (!isFirstMonth && saldoAwalBulan > 0) {
+    // Jika ada sisa saldo pajak dari bulan sebelumnya (!== 0), sertakan baris saldo awal bulan
+    if (!isFirstMonth && saldoAwalBulan !== 0) {
       const prevMonthName = groups[monthIdx - 1]?.monthName || '';
       const firstDateStr = getFirstDateForMonth(monthName, year);
       computedRowsForMonth.push({

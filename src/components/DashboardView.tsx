@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useLpjStore } from '../store/lpjStore';
 import { calculateSummary } from '../utils/calculations';
+import { buildMonthlyDinasBooks } from '../utils/dinasBooksBuilder';
 import { formatRupiah, formatRupiahBulat } from '../utils/terbilang';
 import { formatToSlashDate } from '../utils/dateUtils';
 import { exportLpjToExcel } from '../utils/excelExport';
@@ -27,6 +28,7 @@ export const DashboardView: React.FC = () => {
   const {
     profile,
     transactions,
+    pajakRows,
     setActiveTab,
     openTransactionModal,
     setSelectedTransactionForKwitansi,
@@ -34,7 +36,19 @@ export const DashboardView: React.FC = () => {
     openBackupModal,
   } = useLpjStore();
 
-  const summary = calculateSummary(transactions);
+  const baseSummary = calculateSummary(transactions);
+  const dinasBooks = React.useMemo(
+    () => buildMonthlyDinasBooks(transactions, pajakRows, profile),
+    [transactions, pajakRows, profile]
+  );
+  const lastDinasBook = dinasBooks.length > 0 ? dinasBooks[dinasBooks.length - 1] : null;
+  const pajakBelumDisetor = lastDinasBook ? lastDinasBook.saldoAkhirPajak : 0;
+  const summary = {
+    ...baseSummary,
+    saldoBank: lastDinasBook ? lastDinasBook.saldoAkhirBank : baseSummary.saldoBank,
+    saldoTunai: lastDinasBook ? lastDinasBook.saldoAkhirTunai : baseSummary.saldoTunai,
+    saldoKumulatif: lastDinasBook ? lastDinasBook.saldoAkhirBku : baseSummary.saldoKumulatif,
+  };
 
   return (
     <div className="space-y-6 pb-12">
@@ -223,6 +237,28 @@ export const DashboardView: React.FC = () => {
                 {formatRupiah(summary.saldoKumulatif)}
               </span>
             </div>
+            {pajakBelumDisetor > 0 && (
+              <div className="bg-purple-950/80 border border-amber-400/30 rounded-xl px-3 py-2 text-xs space-y-1">
+                <div className="flex justify-between items-center text-amber-200">
+                  <span>Pajak Belum Disetor (di Saldo):</span>
+                  <span className="font-mono font-bold">
+                    {formatRupiah(pajakBelumDisetor)}
+                  </span>
+                </div>
+                <div className="flex justify-between items-center text-purple-100">
+                  <span>Sisa Kas Bersih Setelah Pajak:</span>
+                  <span
+                    className={`font-mono font-black ${
+                      summary.saldoKumulatif - pajakBelumDisetor < 0
+                        ? 'text-rose-300'
+                        : 'text-emerald-300'
+                    }`}
+                  >
+                    {formatRupiah(summary.saldoKumulatif - pajakBelumDisetor)}
+                  </span>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Pejabat Penandatangan Mini Card */}

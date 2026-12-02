@@ -247,6 +247,26 @@ export const NotaDetailModal: React.FC = () => {
                     })}
                   </tbody>
                   <tfoot>
+                    {nominalTotal > totalSubItemsRp + 5 && totalSubItemsRp > 0 && (
+                      <>
+                        <tr className="bg-slate-50 border-t border-slate-300 font-bold text-slate-700 text-xs">
+                          <td colSpan={5} className="py-2 px-4 text-right">
+                            Subtotal Rincian Barang (DPP) :
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono">
+                            {formatRupiah(totalSubItemsRp)}
+                          </td>
+                        </tr>
+                        <tr className="bg-emerald-50/70 border-t border-slate-200 font-bold text-emerald-900 text-xs">
+                          <td colSpan={5} className="py-2 px-4 text-right">
+                            Tambahan Pajak (PPN 11% / PBJT 10% / Lainnya) :
+                          </td>
+                          <td className="py-2 px-3 text-right font-mono">
+                            +{formatRupiah(nominalTotal - totalSubItemsRp)}
+                          </td>
+                        </tr>
+                      </>
+                    )}
                     <tr className="bg-amber-100/70 border-t-2 border-amber-300 font-extrabold text-purple-950">
                       <td colSpan={5} className="py-3 px-4 text-right text-xs sm:text-sm uppercase tracking-wide">
                         Total Akumulasi Nota Belanja :

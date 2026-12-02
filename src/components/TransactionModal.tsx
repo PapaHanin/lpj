@@ -30,11 +30,15 @@ import { extractTransactionHistory } from '../utils/transactionHistory';
 import { suggestBkuForDate, getHarmonizedDateForBku, parseBkuNumber } from '../utils/bkuUtils';
 import {
   DINAS_TEMPLATES,
+  DinasBuktiPrefix,
+  SubItemTaxAddonMode,
   buildDinasTemplateOutput,
   buildManualDinasUraianFromRincian,
+  computeSubItemTaxAddonAmount,
+  detectSubItemTaxAddon,
   formatSubItemsForDinasUraian,
   getNextDinasBuktiNumber,
-  DinasBuktiPrefix,
+  syncDppAmountInUraian,
 } from '../utils/dinasTemplateUtils';
 
 export const TransactionModal: React.FC = () => {
@@ -68,6 +72,12 @@ export const TransactionModal: React.FC = () => {
   const [shiftSubsequentBku, setShiftSubsequentBku] = useState(false);
   const [bkuSuggestionNotice, setBkuSuggestionNotice] = useState<string | null>(null);
   const [autoUraianFromRincian, setAutoUraianFromRincian] = useState<boolean>(true);
+  const [editTaxAddonMode, setEditTaxAddonMode] = useState<SubItemTaxAddonMode>('NONE');
+  const [initialDetectedTaxAddon, setInitialDetectedTaxAddon] = useState<{
+    mode: SubItemTaxAddonMode;
+    fixedDiff: number;
+  }>({ mode: 'NONE', fixedDiff: 0 });
+  const [fixedTaxAddonAmount, setFixedTaxAddonAmount] = useState<number>(0);
 
   // State Template Cepat Format Dinas 2026 (Anti Capek Ketik Uraian)
   const [templateKategori, setTemplateKategori] = useState<DinasTemplateKategori>('manual');
@@ -219,6 +229,10 @@ export const TransactionModal: React.FC = () => {
       setManualNominal(nominalVal);
       setShiftSubsequentBku(false);
       setBkuSuggestionNotice(null);
+      const detectedAddon = detectSubItemTaxAddon(transactionToEdit);
+      setInitialDetectedTaxAddon(detectedAddon);
+      setEditTaxAddonMode(detectedAddon.mode);
+      setFixedTaxAddonAmount(detectedAddon.fixedDiff);
       setTemplateKategori('manual');
       setTplNominalMode('DPP');
       setAutoUraianFromRincian(false);
@@ -242,6 +256,9 @@ export const TransactionModal: React.FC = () => {
       setShiftSubsequentBku(false);
       setBkuSuggestionNotice(null);
       setAutoUraianFromRincian(!modalPreset?.uraian);
+      setInitialDetectedTaxAddon({ mode: 'NONE', fixedDiff: 0 });
+      setEditTaxAddonMode('NONE');
+      setFixedTaxAddonAmount(0);
 
       // Reset Template Cepat Format Dinas
       const initialTpl: DinasTemplateKategori =
@@ -464,9 +481,15 @@ export const TransactionModal: React.FC = () => {
     }
   };
 
-  // Sub-items calculation
-  const subItemsTotal = subItems.reduce((acc, item) => acc + (item.subtotal || 0), 0);
-  const totalNominal = hasSubItems ? subItemsTotal : manualNominal;
+  // Sub-items calculation (preserving detected PPN/PBJT tax add-on during Edit mode)
+  const activeTaxAddonMode = transactionToEdit ? editTaxAddonMode : 'NONE';
+  const subItemCalc = useMemo(
+    () => computeSubItemTaxAddonAmount(subItems, activeTaxAddonMode, fixedTaxAddonAmount),
+    [subItems, activeTaxAddonMode, fixedTaxAddonAmount]
+  );
+  const subItemsTotal = subItemCalc.subItemsTotal;
+  const editTaxAddonAmount = hasSubItems ? subItemCalc.addonAmount : 0;
+  const totalNominal = hasSubItems ? subItemCalc.totalNominal : manualNominal;
   const subItemsSummaryText = useMemo(
     () => (hasSubItems ? formatSubItemsForDinasUraian(subItems) : ''),
     [hasSubItems, subItems]
@@ -750,9 +773,19 @@ export const TransactionModal: React.FC = () => {
       pengeluaran = totalNominal;
     }
 
+    const syncedDppValue =
+      activeTaxAddonMode === 'PPN_11_TAXABLE' ? subItemCalc.taxableDppTotal : subItemsTotal;
+    const finalUraian =
+      transactionToEdit &&
+      hasSubItems &&
+      activeTaxAddonMode !== 'NONE' &&
+      activeTaxAddonMode !== 'FIXED_ADDON'
+        ? syncDppAmountInUraian(uraian, syncedDppValue)
+        : uraian;
+
     const payload = {
       tanggal,
-      uraian,
+      uraian: finalUraian,
       nomorBukti,
       metode: resolvedMetode,
       jenis: resolvedJenis,
@@ -2056,18 +2089,77 @@ export const TransactionModal: React.FC = () => {
                       );
                     })}
 
-                    <div className="pt-2.5 border-t-2 border-purple-200 flex justify-between items-center bg-[#220738] text-white p-3 rounded-xl">
-                      <div className="flex flex-col">
-                        <span className="text-xs font-black uppercase text-amber-300">
-                          Total Rincian Nota (Jumlah Belanja):
-                        </span>
-                        <span className="text-[10px] text-purple-200">
-                          *Total ini yang otomatis masuk ke Buku Kas Umum (BKU)
+                    <div className="pt-2.5 border-t-2 border-purple-200 space-y-2">
+                      {transactionToEdit &&
+                        (editTaxAddonMode !== 'NONE' || initialDetectedTaxAddon.mode !== 'NONE') && (
+                          <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 text-xs space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div>
+                                <span className="font-black text-purple-950">
+                                  Pajak di Atas Rincian Nota (DPP + Pajak)
+                                </span>
+                                <p className="text-[11px] text-slate-700 mt-0.5 leading-snug">
+                                  {editTaxAddonMode !== 'NONE'
+                                    ? `Nilai item nota dianggap DPP (${formatRupiah(
+                                        subItemsTotal
+                                      )}) lalu ditambah ${
+                                        editTaxAddonMode === 'PBJT_10'
+                                          ? 'PBJT 10%'
+                                          : editTaxAddonMode === 'FIXED_ADDON'
+                                          ? 'selisih pajak tersimpan'
+                                          : 'PPN 11%'
+                                      } (${formatRupiah(
+                                        editTaxAddonAmount
+                                      )}), sehingga menghapus 1 item kecil tidak menghilangkan seluruh pajak.`
+                                    : 'Saat ini hanya menghitung total harga rincian nota tanpa menambah pajak di atasnya.'}
+                                </p>
+                              </div>
+                              <div className="flex flex-wrap gap-1.5">
+                                {initialDetectedTaxAddon.mode !== 'NONE' && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setEditTaxAddonMode(
+                                        editTaxAddonMode !== 'NONE'
+                                          ? 'NONE'
+                                          : initialDetectedTaxAddon.mode
+                                      )
+                                    }
+                                    className={`px-2.5 py-1 rounded-lg text-[11px] font-black border cursor-pointer transition ${
+                                      editTaxAddonMode !== 'NONE'
+                                        ? 'bg-purple-950 text-amber-300 border-purple-950'
+                                        : 'bg-white text-purple-950 border-purple-300 hover:bg-purple-50'
+                                    }`}
+                                  >
+                                    {editTaxAddonMode !== 'NONE'
+                                      ? 'Matikan Tambahan Pajak (Pakai Total Nota Saja)'
+                                      : 'Aktifkan Lagi Pajak (+11% / +10%)'}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                      <div className="flex justify-between items-center bg-[#220738] text-white p-3 rounded-xl gap-2">
+                        <div className="flex flex-col">
+                          <span className="text-xs font-black uppercase text-amber-300">
+                            {editTaxAddonAmount > 0
+                              ? 'Total Pengeluaran BKU (Rincian DPP + Pajak):'
+                              : 'Total Rincian Nota (Jumlah Belanja):'}
+                          </span>
+                          <span className="text-[10px] text-purple-200">
+                            {editTaxAddonAmount > 0
+                              ? `Rincian ${formatRupiah(subItemsTotal)} + Pajak ${formatRupiah(
+                                  editTaxAddonAmount
+                                )} = ${formatRupiah(totalNominal)}`
+                              : '*Total ini yang otomatis masuk ke Buku Kas Umum (BKU)'}
+                          </span>
+                        </div>
+                        <span className="font-mono font-black text-amber-400 text-sm sm:text-base shrink-0">
+                          {formatRupiah(editTaxAddonAmount > 0 ? totalNominal : subItemsTotal)}
                         </span>
                       </div>
-                      <span className="font-mono font-black text-amber-400 text-sm sm:text-base">
-                        {formatRupiah(subItemsTotal)}
-                      </span>
                     </div>
                   </div>
                 ) : (

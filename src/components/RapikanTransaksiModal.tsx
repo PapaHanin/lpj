@@ -23,6 +23,7 @@ import {
 import { formatRupiah } from '../utils/terbilang';
 import { extractMonthAndYear } from '../utils/dateUtils';
 import { createBackupPayload, downloadBackupJson } from '../utils/backupStorage';
+import { buildMonthlyDinasBooks } from '../utils/dinasBooksBuilder';
 
 type FilterTab = 'NEEDS_CLEANUP' | 'MISSING_TOKO' | 'HAS_SUBITEMS' | 'ALREADY_DINAS' | 'ALL';
 
@@ -52,8 +53,8 @@ export const RapikanTransaksiModal: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [bulkToko, setBulkToko] = useState<string>('');
-  const [nominalMode, setNominalMode] = useState<LegacyNominalMode>('DPP_TAMBAH_PAJAK');
-  const [updatePengeluaranWithTax, setUpdatePengeluaranWithTax] = useState<boolean>(true);
+  const [nominalMode, setNominalMode] = useState<LegacyNominalMode>('BRUTO_SUDAH_TERMASUK');
+  const [updatePengeluaranWithTax, setUpdatePengeluaranWithTax] = useState<boolean>(false);
   const [updateLinkedTaxRows, setUpdateLinkedTaxRows] = useState<boolean>(true);
 
   // Edits per txId: overridePenerima, overrideUraian, checked
@@ -217,6 +218,28 @@ export const RapikanTransaksiModal: React.FC = () => {
       }));
   }, [liveProposals, selectedIds, nominalMode, updatePengeluaranWithTax]);
 
+  const saldoImpactPreview = useMemo(() => {
+    if (!isRapikanModalOpen) {
+      return { currentSaldo: 0, addedPengeluaran: 0, estimatedSaldo: 0 };
+    }
+    const books = buildMonthlyDinasBooks(transactions, pajakRows, profile);
+    const currentSaldo = books.length > 0 ? books[books.length - 1].saldoAkhirBku : 0;
+    let addedPengeluaran = 0;
+    readyUpdates.forEach((u) => {
+      if (u.pengeluaran !== undefined) {
+        const orig = txMap.get(u.id);
+        if (orig) {
+          addedPengeluaran += u.pengeluaran - (orig.pengeluaran || 0);
+        }
+      }
+    });
+    return {
+      currentSaldo,
+      addedPengeluaran,
+      estimatedSaldo: currentSaldo - addedPengeluaran,
+    };
+  }, [isRapikanModalOpen, transactions, pajakRows, profile, readyUpdates, txMap]);
+
   const handleTokoChange = (txId: string, val: string) => {
     setTokoOverrides((prev) => ({ ...prev, [txId]: val }));
     // Hapus override manual uraian agar mengikuti format Dinas dengan nama toko terbaru
@@ -375,7 +398,7 @@ export const RapikanTransaksiModal: React.FC = () => {
                 Rapikan Transaksi Lama ke Format Dinas 2026
               </h2>
               <p className="text-xs text-purple-200 mt-0.5">
-                Nilai belanja lama dipertahankan sebagai <strong>DPP</strong>, lalu pajak (PPN 11% / PBJT 10%) otomatis ditambahkan ke nilai pengeluaran BKU. Titik <strong>Restore</strong> otomatis tersimpan sebelum diterapkan.
+                Secara bawaan, tombol ini <strong>HANYA merapikan teks uraian &amp; nama toko</strong> tanpa mengubah nominal uang Anda. Alternatif lebih mudah: langsung pakai <strong>Edit (ikon pensil)</strong> di baris transaksi atau <strong>Template Cepat</strong> saat input baru.
               </p>
             </div>
           </div>
@@ -465,40 +488,87 @@ export const RapikanTransaksiModal: React.FC = () => {
           </div>
 
           {/* Mode Hitung Belanja Lama */}
-          <div className="flex flex-wrap items-center justify-between gap-2 bg-amber-50 border border-amber-300 rounded-xl px-3 py-2">
-            <div className="text-xs font-bold text-amber-950">
-              Posisi Nominal Belanja Lama Anda:
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-amber-50 border border-amber-300 rounded-xl px-3 py-2">
+              <div className="text-xs font-bold text-amber-950">
+                Pilihan Nominal Pengeluaran BKU:
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNominalMode('BRUTO_SUDAH_TERMASUK');
+                    setUpdatePengeluaranWithTax(false);
+                  }}
+                  className={`px-3 py-1 rounded-lg text-[11px] font-black border cursor-pointer transition ${
+                    nominalMode === 'BRUTO_SUDAH_TERMASUK'
+                      ? 'bg-emerald-700 text-white border-emerald-800 shadow-xs'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-amber-100'
+                  }`}
+                >
+                  Aman: Jangan Ubah Nominal Uang (Hanya Rapikan Teks &amp; Toko)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNominalMode('DPP_TAMBAH_PAJAK');
+                    setUpdatePengeluaranWithTax(true);
+                  }}
+                  className={`px-3 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition ${
+                    nominalMode === 'DPP_TAMBAH_PAJAK'
+                      ? 'bg-purple-950 text-amber-300 border-purple-950 shadow-xs'
+                      : 'bg-white text-slate-700 border-slate-300 hover:bg-amber-100'
+                  }`}
+                >
+                  Mode Lanjutan: Harga Lama = DPP (+11% / +10% ke Pengeluaran)
+                </button>
+              </div>
             </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setNominalMode('DPP_TAMBAH_PAJAK');
-                  setUpdatePengeluaranWithTax(true);
-                }}
-                className={`px-3 py-1 rounded-lg text-[11px] font-black border cursor-pointer transition ${
-                  nominalMode === 'DPP_TAMBAH_PAJAK'
-                    ? 'bg-purple-950 text-amber-300 border-purple-950 shadow-xs'
-                    : 'bg-white text-slate-700 border-slate-300 hover:bg-amber-100'
+
+            {saldoImpactPreview.addedPengeluaran !== 0 && (
+              <div
+                className={`rounded-xl px-3.5 py-2 border text-xs flex flex-wrap items-center justify-between gap-2 ${
+                  saldoImpactPreview.estimatedSaldo < 0
+                    ? 'bg-rose-50 border-rose-300 text-rose-950'
+                    : 'bg-sky-50 border-sky-300 text-sky-950'
                 }`}
               >
-                Nilai Lama = DPP (+ PPN 11% / PBJT 10% ke Pengeluaran BKU)
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setNominalMode('BRUTO_SUDAH_TERMASUK');
-                  setUpdatePengeluaranWithTax(false);
-                }}
-                className={`px-3 py-1 rounded-lg text-[11px] font-bold border cursor-pointer transition ${
-                  nominalMode === 'BRUTO_SUDAH_TERMASUK'
-                    ? 'bg-purple-950 text-amber-300 border-purple-950 shadow-xs'
-                    : 'bg-white text-slate-700 border-slate-300 hover:bg-amber-100'
-                }`}
-              >
-                Nilai Lama = Total Bruto (Sudah Termasuk Pajak, DPP 100/111)
-              </button>
-            </div>
+                <div>
+                  <span className="font-black">
+                    {saldoImpactPreview.estimatedSaldo < 0
+                      ? 'Peringatan Saldo Minus: '
+                      : 'Perkiraan Dampak Saldo BKU: '}
+                  </span>
+                  <span>
+                    Menambah pengeluaran sebesar{' '}
+                    <strong className="font-mono">
+                      +{formatRupiah(saldoImpactPreview.addedPengeluaran)}
+                    </strong>{' '}
+                    akan mengubah Saldo Akhir BKU dari{' '}
+                    <strong className="font-mono">
+                      {formatRupiah(saldoImpactPreview.currentSaldo)}
+                    </strong>{' '}
+                    menjadi{' '}
+                    <strong className="font-mono">
+                      {formatRupiah(saldoImpactPreview.estimatedSaldo)}
+                    </strong>
+                    .
+                  </span>
+                </div>
+                {saldoImpactPreview.estimatedSaldo < 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNominalMode('BRUTO_SUDAH_TERMASUK');
+                      setUpdatePengeluaranWithTax(false);
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-[11px] font-black cursor-pointer shrink-0"
+                  >
+                    Pakai Mode Aman (Jangan Ubah Nominal)
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Filter Tabs + Month + Search */}

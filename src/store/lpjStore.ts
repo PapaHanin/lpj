@@ -1483,6 +1483,66 @@ export const useLpjStore = create<LpjState>()(
 
           const allTxs = sortTransactionsChronologically(updatedList);
           const targetOld = state.transactions.find((tx) => tx.id === id);
+          const targetNew = allTxs.find((tx) => tx.id === id);
+
+          let nextPajakRows = state.pajakRows;
+          if (targetNew && state.pajakRows.length > 0) {
+            const newSourceMethod: 'BANK' | 'TUNAI' =
+              targetNew.metode === 'BANK' ? 'BANK' : 'TUNAI';
+            const nominalChanged =
+              (targetOld?.pengeluaran || 0) !== (targetNew.pengeluaran || 0);
+            const uraianOrTokoChanged =
+              (targetOld?.uraian || '') !== (targetNew.uraian || '') ||
+              (targetOld?.penerima || '') !== (targetNew.penerima || '');
+            const detectedTaxes = nominalChanged
+              ? detectTaxForTransaction(targetNew)
+              : [];
+
+            nextPajakRows = state.pajakRows.map((p) => {
+              const isLinked = p.linkedTxId
+                ? p.linkedTxId === id
+                : Boolean(targetOld?.nomorBukti) &&
+                  Boolean(p.nomorBukti) &&
+                  p.nomorBukti?.trim() === targetOld?.nomorBukti?.trim();
+              if (!isLinked) return p;
+
+              let updatedP: PajakRowItem = {
+                ...p,
+                metodeSumber: newSourceMethod,
+              };
+
+              if (uraianOrTokoChanged && !p.isNihilTax) {
+                updatedP = {
+                  ...updatedP,
+                  uraian: buildUpdatedLinkedPajakUraian(
+                    updatedP,
+                    targetNew.uraian,
+                    targetNew.penerima || ''
+                  ),
+                };
+              }
+
+              // Untuk pungutan pajak yang masih BELUM disetor (belum terbit NTPN/NTPD),
+              // ikut sesuaikan nominal pajaknya jika nominal belanja induk berubah.
+              if (
+                nominalChanged &&
+                !p.isNihilTax &&
+                p.penerimaan > 0 &&
+                p.pengeluaran === 0 &&
+                p.statusSetor === 'BELUM'
+              ) {
+                const newTaxNominal = matchDetectedTaxNominal(updatedP, detectedTaxes);
+                if (newTaxNominal !== null && newTaxNominal >= 0) {
+                  updatedP = {
+                    ...updatedP,
+                    penerimaan: newTaxNominal,
+                  };
+                }
+              }
+
+              return updatedP;
+            });
+          }
 
           return {
             undoSnapshots: pushUndoSnapshot(
@@ -1491,6 +1551,7 @@ export const useLpjStore = create<LpjState>()(
             ),
             redoSnapshots: [],
             transactions: allTxs,
+            pajakRows: nextPajakRows,
             isTransactionModalOpen: false,
             transactionToEdit: null,
           };

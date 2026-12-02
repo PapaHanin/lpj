@@ -1401,3 +1401,103 @@ export function buildUpdatedLinkedPajakUraian(
   return pajakRow.uraian;
 }
 
+export type SubItemTaxAddonMode =
+  | 'NONE'
+  | 'PPN_11_ALL'
+  | 'PPN_11_TAXABLE'
+  | 'PBJT_10'
+  | 'FIXED_ADDON';
+
+export function detectSubItemTaxAddon(
+  tx: Pick<Transaction, 'uraian' | 'jenis' | 'penerimaan' | 'pengeluaran' | 'subItems'>
+): { mode: SubItemTaxAddonMode; fixedDiff: number } {
+  if (!tx.subItems || tx.subItems.length === 0 || tx.jenis !== 'PENGELUARAN') {
+    return { mode: 'NONE', fixedDiff: 0 };
+  }
+
+  const subSum = tx.subItems.reduce((acc, it) => acc + (it.subtotal || 0), 0);
+  const nominal = tx.pengeluaran || 0;
+  const diff = nominal - subSum;
+  if (subSum <= 0 || diff <= 5) {
+    return { mode: 'NONE', fixedDiff: 0 };
+  }
+
+  const uLower = (tx.uraian || '').toLowerCase();
+  let taxableSubSum = 0;
+  tx.subItems.forEach((sub) => {
+    const isExempt = isPasirOrBatuItem(sub.nama || '') || /upah|tukang|ongkos/i.test(sub.nama || '');
+    if (!isExempt) {
+      taxableSubSum += sub.subtotal || 0;
+    }
+  });
+
+  if (uLower.includes('pbjt') && Math.abs(Math.round(subSum * 0.1) - diff) <= 15) {
+    return { mode: 'PBJT_10', fixedDiff: diff };
+  }
+  if (uLower.includes('ppn') && Math.abs(Math.round(subSum * 0.11) - diff) <= 15) {
+    return { mode: 'PPN_11_ALL', fixedDiff: diff };
+  }
+  if (
+    uLower.includes('ppn') &&
+    taxableSubSum > 0 &&
+    Math.abs(Math.round(taxableSubSum * 0.11) - diff) <= 15
+  ) {
+    return { mode: 'PPN_11_TAXABLE', fixedDiff: diff };
+  }
+  if (Math.abs(Math.round(subSum * 0.1) - diff) <= 15) {
+    return { mode: 'PBJT_10', fixedDiff: diff };
+  }
+  if (Math.abs(Math.round(subSum * 0.11) - diff) <= 15) {
+    return { mode: 'PPN_11_ALL', fixedDiff: diff };
+  }
+
+  return { mode: 'FIXED_ADDON', fixedDiff: diff };
+}
+
+export function computeSubItemTaxAddonAmount(
+  subItems: SubItem[],
+  mode: SubItemTaxAddonMode,
+  fixedDiff = 0
+): {
+  subItemsTotal: number;
+  taxableDppTotal: number;
+  addonAmount: number;
+  totalNominal: number;
+} {
+  const subItemsTotal = subItems.reduce((acc, it) => acc + (it.subtotal || 0), 0);
+  let taxableDppTotal = 0;
+  subItems.forEach((sub) => {
+    const isExempt = isPasirOrBatuItem(sub.nama || '') || /upah|tukang|ongkos/i.test(sub.nama || '');
+    if (!isExempt) {
+      taxableDppTotal += sub.subtotal || 0;
+    }
+  });
+
+  let addonAmount = 0;
+  if (subItemsTotal > 0) {
+    if (mode === 'PBJT_10') {
+      addonAmount = Math.round(subItemsTotal * 0.1);
+    } else if (mode === 'PPN_11_ALL') {
+      addonAmount = Math.round(subItemsTotal * 0.11);
+    } else if (mode === 'PPN_11_TAXABLE') {
+      addonAmount = Math.round(taxableDppTotal * 0.11);
+    } else if (mode === 'FIXED_ADDON') {
+      addonAmount = Math.max(0, Math.round(fixedDiff));
+    }
+  }
+
+  return {
+    subItemsTotal,
+    taxableDppTotal,
+    addonAmount,
+    totalNominal: subItemsTotal + addonAmount,
+  };
+}
+
+export function syncDppAmountInUraian(uraian: string, newDpp: number): string {
+  if (!uraian || newDpp <= 0) return uraian;
+  if (!/\(DPP\s+Rp[\d.]+/i.test(uraian)) return uraian;
+  return uraian.replace(/(\(DPP\s+)Rp\s*[\d.]+/i, `$1${formatRpDot(newDpp)}`);
+}
+
+
