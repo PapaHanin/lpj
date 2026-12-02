@@ -18,6 +18,7 @@ import {
 } from '../types';
 import {
   INITIAL_PROFILE,
+  EMPTY_PROFILE,
   INITIAL_TRANSACTIONS,
   sortTransactionsChronologically,
   isTarikTunaiOrSp2d,
@@ -35,6 +36,8 @@ import {
   DEFAULT_ABSEN_MINGGU_2,
   DEFAULT_ABSEN_MINGGU_4,
   INITIAL_BANGUNAN_LIST,
+  EMPTY_BANGUNAN_LIST,
+  createEmptyAbsenData,
   createDefaultWeeksForBangunan,
   DAK_FISIK_PERIODS_2026,
   DEFAULT_WORKERS_BANGUNAN_1,
@@ -127,6 +130,14 @@ interface LpjState {
   redoLastStep: () => boolean;
   deleteUndoSnapshot: (snapshotId: string) => void;
   restoreBackupData: (payload: any) => boolean;
+
+  // Flag agar mode Reset Total Kosong tidak ditimpa contoh data saat refresh
+  isBlankReset: boolean;
+
+  // Buku Panduan Modal State
+  isGuideModalOpen: boolean;
+  openGuideModal: () => void;
+  closeGuideModal: () => void;
 
   // Rapikan Transaksi Lama ke Format Dinas Modal
   isRapikanModalOpen: boolean;
@@ -476,6 +487,11 @@ export const useLpjStore = create<LpjState>()(
       printModalDocTitle: 'Buku Kas Umum (BKU)',
       toast: null,
 
+      isBlankReset: false,
+      isGuideModalOpen: false,
+      openGuideModal: () => set({ isGuideModalOpen: true }),
+      closeGuideModal: () => set({ isGuideModalOpen: false }),
+
       // Backup & Storage Modal State + Undo / Redo Stack
       isBackupModalOpen: false,
       backupModalInitialTab: 'backup',
@@ -744,18 +760,21 @@ export const useLpjStore = create<LpjState>()(
                     ...r,
                     tanggal: formatToSlashDate(r.tanggal || ''),
                   }))
-                : SAMPLE_IMAGE_PAJAK_ROWS,
+                : data.transactions.length > 0
+                ? generatePajakRowsFromTransactions(data.transactions)
+                : [],
             bangunanList:
               Array.isArray(data.bangunanList) && data.bangunanList.length > 0
                 ? data.bangunanList
-                : INITIAL_BANGUNAN_LIST,
+                : EMPTY_BANGUNAN_LIST,
             selectedBangunanId: data.bangunanList?.[0]?.id || 'bangunan-1',
             absenTukangList:
               Array.isArray(data.absenTukangList) && data.absenTukangList.length > 0
                 ? data.absenTukangList
-                : INITIAL_ABSEN_DATA,
+                : createEmptyAbsenData(data.profile.namaSekolah || '', ''),
             selectedAbsenWeekId: data.absenTukangList?.[0]?.id || 'absen-minggu-4',
             customBahanList: Array.isArray(data.customBahanList) ? data.customBahanList : [],
+            isBlankReset: false,
             isBackupModalOpen: false,
           }));
           return true;
@@ -1868,20 +1887,38 @@ export const useLpjStore = create<LpjState>()(
           };
         }),
 
-      resetToInitialData: () =>
-        set((state) => ({
-          undoSnapshots: pushUndoSnapshot(state, 'Reset Data Awal'),
+      resetToInitialData: () => {
+        try {
+          if (typeof localStorage !== 'undefined') {
+            localStorage.removeItem('lpj_custom_jenis_pajak_v1');
+          }
+        } catch {
+          // ignore storage access errors
+        }
+        set(() => ({
+          isBlankReset: true,
+          undoSnapshots: [],
           redoSnapshots: [],
-          profile: INITIAL_PROFILE,
-          transactions: INITIAL_TRANSACTIONS,
-          pajakRows: SAMPLE_IMAGE_PAJAK_ROWS,
-          selectedTransactionIdForKwitansi: 'tx-15',
-          bangunanList: INITIAL_BANGUNAN_LIST,
+          profile: { ...EMPTY_PROFILE },
+          transactions: [],
+          pajakRows: [],
+          activeTab: 'dashboard',
+          selectedTransactionIdForKwitansi: null,
+          selectedMonthFilter: 'ALL',
+          bangunanList: EMPTY_BANGUNAN_LIST.map((b) => ({ ...b })),
           selectedBangunanId: 'bangunan-1',
-          absenTukangList: INITIAL_ABSEN_DATA,
+          absenTukangList: createEmptyAbsenData(EMPTY_PROFILE.namaSekolah, ''),
           selectedAbsenWeekId: 'absen-minggu-4',
           customBahanList: [],
-        })),
+          toast: {
+            id: `toast-${Date.now()}`,
+            type: 'success',
+            title: 'Semua Data Berhasil Dihapus',
+            message:
+              'Seluruh transaksi, BKU pajak, daftar tukang, riwayat undo, dan identitas sekolah telah dikosongkan total. Aplikasi siap digunakan dari awal atau dibagikan.',
+          },
+        }));
+      },
 
       // Reducer Bangunan Proyek
       setSelectedBangunanId: (id) =>
@@ -1892,9 +1929,13 @@ export const useLpjStore = create<LpjState>()(
           );
           if (weeksForBangunan.length === 0) {
             const b = state.bangunanList.find((item) => item.id === id);
-            let defaultWorkers = DEFAULT_WORKERS_BANGUNAN_1;
-            if (id === 'bangunan-2') defaultWorkers = DEFAULT_WORKERS_BANGUNAN_2;
-            else if (id === 'bangunan-3') defaultWorkers = DEFAULT_WORKERS_BANGUNAN_3;
+            let defaultWorkers: PekerjaTukang[] = state.isBlankReset
+              ? []
+              : DEFAULT_WORKERS_BANGUNAN_1;
+            if (!state.isBlankReset) {
+              if (id === 'bangunan-2') defaultWorkers = DEFAULT_WORKERS_BANGUNAN_2;
+              else if (id === 'bangunan-3') defaultWorkers = DEFAULT_WORKERS_BANGUNAN_3;
+            }
             const generated = createDefaultWeeksForBangunan(id, b?.nama || 'Pekerjaan Bangunan', defaultWorkers);
             updatedAbsenList = [...updatedAbsenList, ...generated];
             weeksForBangunan = generated;
@@ -1930,7 +1971,7 @@ export const useLpjStore = create<LpjState>()(
             createdAt: new Date().toISOString(),
           };
 
-          // Ambil daftar pekerja tukang dari donor atau default
+          // Ambil daftar pekerja tukang dari donor atau default (kecuali dalam mode blank reset)
           let donorWorkers: PekerjaTukang[] = [];
           if (copyWorkersFromBangunanId) {
             const donorWeek = state.absenTukangList.find(
@@ -1940,7 +1981,7 @@ export const useLpjStore = create<LpjState>()(
               donorWorkers = donorWeek.pekerja;
             }
           }
-          if (donorWorkers.length === 0) {
+          if (donorWorkers.length === 0 && !state.isBlankReset) {
             donorWorkers = DEFAULT_WORKERS_BANGUNAN_2;
           }
 
@@ -2591,11 +2632,13 @@ export const useLpjStore = create<LpjState>()(
           });
         }
         if (persistedState) {
+          const isBlankReset = Boolean(persistedState.isBlankReset);
           if (persistedState.profile) {
             persistedState.profile.tanggalTutupBuku = formatToSlashDate(
-              persistedState.profile.tanggalTutupBuku || INITIAL_PROFILE.tanggalTutupBuku
+              persistedState.profile.tanggalTutupBuku ||
+                (isBlankReset ? EMPTY_PROFILE.tanggalTutupBuku : INITIAL_PROFILE.tanggalTutupBuku)
             );
-            if (!persistedState.profile.namaPelaksana) {
+            if (!persistedState.profile.namaPelaksana && !isBlankReset) {
               persistedState.profile.namaPelaksana = INITIAL_PROFILE.namaPelaksana;
             }
           }
@@ -2605,27 +2648,36 @@ export const useLpjStore = create<LpjState>()(
               tanggal: formatToSlashDate(tx.tanggal || ''),
             }));
           }
-          const needsBimtekTaxUpgrade =
-            !Array.isArray(persistedState.pajakRows) ||
-            persistedState.pajakRows.length === 0 ||
-            persistedState.pajakRows.some(
-              (r: any) =>
-                (r.id && r.id.startsWith('pjk-img-')) ||
-                (r.id && r.id.startsWith('pjk-tax-out-') && !r.nomorBukti) ||
-                (r.id && r.id.startsWith('pjk-tax-in-tx-10-') && r.penerimaan === 838200)
-            );
-          if (needsBimtekTaxUpgrade) {
-            persistedState.pajakRows = generatePajakRowsFromTransactions(
-              persistedState.transactions || INITIAL_TRANSACTIONS
-            );
+          if (!isBlankReset) {
+            const needsBimtekTaxUpgrade =
+              !Array.isArray(persistedState.pajakRows) ||
+              persistedState.pajakRows.length === 0 ||
+              persistedState.pajakRows.some(
+                (r: any) =>
+                  (r.id && r.id.startsWith('pjk-img-')) ||
+                  (r.id && r.id.startsWith('pjk-tax-out-') && !r.nomorBukti) ||
+                  (r.id && r.id.startsWith('pjk-tax-in-tx-10-') && r.penerimaan === 838200)
+              );
+            if (needsBimtekTaxUpgrade) {
+              persistedState.pajakRows = generatePajakRowsFromTransactions(
+                persistedState.transactions || INITIAL_TRANSACTIONS
+              );
+            } else {
+              persistedState.pajakRows = persistedState.pajakRows.map((r: any) => ({
+                ...r,
+                tanggal: formatToSlashDate(r.tanggal || ''),
+              }));
+            }
           } else {
-            persistedState.pajakRows = persistedState.pajakRows.map((r: any) => ({
-              ...r,
-              tanggal: formatToSlashDate(r.tanggal || ''),
-            }));
+            persistedState.pajakRows = Array.isArray(persistedState.pajakRows)
+              ? persistedState.pajakRows.map((r: any) => ({
+                  ...r,
+                  tanggal: formatToSlashDate(r.tanggal || ''),
+                }))
+              : [];
           }
           if (!Array.isArray(persistedState.bangunanList) || persistedState.bangunanList.length === 0) {
-            persistedState.bangunanList = INITIAL_BANGUNAN_LIST;
+            persistedState.bangunanList = isBlankReset ? EMPTY_BANGUNAN_LIST : INITIAL_BANGUNAN_LIST;
           }
           if (!persistedState.selectedBangunanId) {
             persistedState.selectedBangunanId = 'bangunan-1';
@@ -2666,7 +2718,7 @@ export const useLpjStore = create<LpjState>()(
                 });
               }
             }
-            if (!seen.has('absen-minggu-4')) {
+            if (!seen.has('absen-minggu-4') && !isBlankReset) {
               deduplicated.unshift(DEFAULT_ABSEN_MINGGU_4);
             }
             persistedState.absenTukangList = deduplicated;
@@ -2679,11 +2731,13 @@ export const useLpjStore = create<LpjState>()(
       },
       onRehydrateStorage: () => (state) => {
         if (state) {
+          const isBlankReset = Boolean(state.isBlankReset);
           if (state.profile) {
             state.profile.tanggalTutupBuku = formatToSlashDate(
-              state.profile.tanggalTutupBuku || INITIAL_PROFILE.tanggalTutupBuku
+              state.profile.tanggalTutupBuku ||
+                (isBlankReset ? EMPTY_PROFILE.tanggalTutupBuku : INITIAL_PROFILE.tanggalTutupBuku)
             );
-            if (!state.profile.namaPelaksana) {
+            if (!state.profile.namaPelaksana && !isBlankReset) {
               state.profile.namaPelaksana = INITIAL_PROFILE.namaPelaksana;
             }
             state.profile.tampilkanTarikTunaiDiBku = true;
@@ -2729,25 +2783,34 @@ export const useLpjStore = create<LpjState>()(
               })
             );
           }
-          const needsBimtekTaxUpgrade =
-            !Array.isArray(state.pajakRows) ||
-            state.pajakRows.length === 0 ||
-            state.pajakRows.some(
-              (r) =>
-                (r.id && r.id.startsWith('pjk-img-')) ||
-                (r.id && r.id.startsWith('pjk-tax-out-') && !r.nomorBukti) ||
-                (r.id && r.id.startsWith('pjk-tax-in-tx-10-') && r.penerimaan === 838200)
-            );
-          if (needsBimtekTaxUpgrade) {
-            state.pajakRows = generatePajakRowsFromTransactions(state.transactions || INITIAL_TRANSACTIONS);
+          if (!isBlankReset) {
+            const needsBimtekTaxUpgrade =
+              !Array.isArray(state.pajakRows) ||
+              state.pajakRows.length === 0 ||
+              state.pajakRows.some(
+                (r) =>
+                  (r.id && r.id.startsWith('pjk-img-')) ||
+                  (r.id && r.id.startsWith('pjk-tax-out-') && !r.nomorBukti) ||
+                  (r.id && r.id.startsWith('pjk-tax-in-tx-10-') && r.penerimaan === 838200)
+              );
+            if (needsBimtekTaxUpgrade) {
+              state.pajakRows = generatePajakRowsFromTransactions(state.transactions || INITIAL_TRANSACTIONS);
+            } else {
+              state.pajakRows = state.pajakRows.map((r) => ({
+                ...r,
+                tanggal: formatToSlashDate(r.tanggal || ''),
+              }));
+            }
           } else {
-            state.pajakRows = state.pajakRows.map((r) => ({
-              ...r,
-              tanggal: formatToSlashDate(r.tanggal || ''),
-            }));
+            state.pajakRows = Array.isArray(state.pajakRows)
+              ? state.pajakRows.map((r) => ({
+                  ...r,
+                  tanggal: formatToSlashDate(r.tanggal || ''),
+                }))
+              : [];
           }
           if (!Array.isArray(state.bangunanList) || state.bangunanList.length === 0) {
-            state.bangunanList = INITIAL_BANGUNAN_LIST;
+            state.bangunanList = isBlankReset ? EMPTY_BANGUNAN_LIST : INITIAL_BANGUNAN_LIST;
           }
           if (!state.selectedBangunanId) {
             state.selectedBangunanId = 'bangunan-1';
@@ -2811,16 +2874,18 @@ export const useLpjStore = create<LpjState>()(
             for (const b of state.bangunanList) {
               const bWeeks = deduplicated.filter((w) => (w.bangunanId || 'bangunan-1') === b.id);
               if (bWeeks.length === 0) {
-                let defaultWorkers = DEFAULT_WORKERS_BANGUNAN_1;
-                if (b.id === 'bangunan-2') defaultWorkers = DEFAULT_WORKERS_BANGUNAN_2;
-                else if (b.id === 'bangunan-3') defaultWorkers = DEFAULT_WORKERS_BANGUNAN_3;
+                let defaultWorkers: PekerjaTukang[] = isBlankReset ? [] : DEFAULT_WORKERS_BANGUNAN_1;
+                if (!isBlankReset) {
+                  if (b.id === 'bangunan-2') defaultWorkers = DEFAULT_WORKERS_BANGUNAN_2;
+                  else if (b.id === 'bangunan-3') defaultWorkers = DEFAULT_WORKERS_BANGUNAN_3;
+                }
                 const generated = createDefaultWeeksForBangunan(b.id, b.nama, defaultWorkers);
                 deduplicated.push(...generated);
                 hasDuplicates = true;
               }
             }
 
-            if (!seen.has('absen-minggu-4')) {
+            if (!seen.has('absen-minggu-4') && !isBlankReset) {
               deduplicated.unshift(DEFAULT_ABSEN_MINGGU_4);
               hasDuplicates = true;
             }

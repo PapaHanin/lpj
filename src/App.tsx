@@ -15,6 +15,7 @@ import { SwapAndRenumberModal } from './components/SwapAndRenumberModal';
 import { BackupRestoreModal } from './components/BackupRestoreModal';
 import { RapikanTransaksiModal } from './components/RapikanTransaksiModal';
 import { NotaDetailModal } from './components/NotaDetailModal';
+import { GuideModal } from './components/GuideModal';
 import { ToastNotification } from './components/ToastNotification';
 
 export default function App() {
@@ -69,6 +70,7 @@ export default function App() {
       <BackupRestoreModal />
       <RapikanTransaksiModal />
       <NotaDetailModal />
+      <GuideModal />
       <ToastNotification />
     </div>
   );

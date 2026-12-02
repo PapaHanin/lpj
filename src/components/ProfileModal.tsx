@@ -50,13 +50,11 @@ export const ProfileModal: React.FC = () => {
   };
 
   const handleResetToDefault = () => {
-    if (window.confirm('Reset identitas proyek ke data contoh bawaan?')) {
-      setForm(INITIAL_PROFILE);
-      const parsed = extractMonthAndYear(INITIAL_PROFILE.bulanLaporan);
-      if (parsed) {
-        setSelectedBulan(parsed.month);
-        setSelectedTahun(String(parsed.year));
-      }
+    setForm(INITIAL_PROFILE);
+    const parsed = extractMonthAndYear(INITIAL_PROFILE.bulanLaporan);
+    if (parsed) {
+      setSelectedBulan(parsed.month);
+      setSelectedTahun(String(parsed.year));
     }
   };
 
