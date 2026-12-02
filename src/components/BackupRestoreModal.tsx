@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   X,
   Database,
@@ -14,11 +14,6 @@ import {
   FolderDown,
   Info,
   ExternalLink,
-  History,
-  Trash2,
-  BookmarkPlus,
-  RotateCcw,
-  RotateCw,
 } from 'lucide-react';
 import { useLpjStore } from '../store/lpjStore';
 import {
@@ -35,21 +30,12 @@ import { calculateSummary } from '../utils/calculations';
 export const BackupRestoreModal: React.FC = () => {
   const {
     isBackupModalOpen,
-    backupModalInitialTab,
     closeBackupModal,
     profile,
     transactions,
-    pajakRows,
     bangunanList,
     absenTukangList,
     customBahanList,
-    undoSnapshots,
-    redoSnapshots,
-    saveManualSnapshot,
-    restoreSnapshot,
-    undoLastStep,
-    redoLastStep,
-    deleteUndoSnapshot,
     restoreBackupData,
     showToast,
   } = useLpjStore();
@@ -60,14 +46,6 @@ export const BackupRestoreModal: React.FC = () => {
   const [previewPayload, setPreviewPayload] = useState<BackupDataPayload | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
-  const [confirmFileRestore, setConfirmFileRestore] = useState(false);
-
-  useEffect(() => {
-    if (isBackupModalOpen) {
-      setActiveTab(backupModalInitialTab || 'backup');
-      setConfirmFileRestore(false);
-    }
-  }, [isBackupModalOpen, backupModalInitialTab]);
 
   if (!isBackupModalOpen) return null;
 
@@ -79,7 +57,6 @@ export const BackupRestoreModal: React.FC = () => {
       const payload = createBackupPayload({
         profile,
         transactions,
-        pajakRows,
         bangunanList,
         absenTukangList,
         customBahanList,
@@ -152,13 +129,13 @@ export const BackupRestoreModal: React.FC = () => {
   const handleConfirmRestore = () => {
     if (!previewPayload) return;
 
-    if (!confirmFileRestore) {
-      setConfirmFileRestore(true);
-      return;
-    }
+    const confirmed = window.confirm(
+      `Peringatan: Pemulihan data akan mengganti data saat ini dengan data dari cadangan "${previewPayload.metadata.namaSekolah}" (${previewPayload.metadata.totalTransactions} transaksi). Lanjutkan?`
+    );
+
+    if (!confirmed) return;
 
     const success = restoreBackupData(previewPayload);
-    setConfirmFileRestore(false);
     if (success) {
       showToast({
         type: 'success',
@@ -173,27 +150,6 @@ export const BackupRestoreModal: React.FC = () => {
         message: 'Format data tidak dapat diterapkan.',
       });
     }
-  };
-
-  const handleRestoreAutoSnapshot = (snapId: string, label: string) => {
-    const ok = restoreSnapshot(snapId);
-    if (ok) {
-      showToast({
-        type: 'success',
-        title: 'Berhasil Kembali (Undo / Restore)',
-        message: `Pembukuan telah dikembalikan ke kondisi sebelum "${label}".`,
-      });
-      closeBackupModal();
-    }
-  };
-
-  const handleCreateManualCheckpoint = () => {
-    saveManualSnapshot(`Titik Pulih Manual (${transactions.length} transaksi)`);
-    showToast({
-      type: 'success',
-      title: 'Titik Pulih Disimpan',
-      message: 'Kondisi pembukuan saat ini disimpan. Anda bisa Restore kapan saja jika diperlukan.',
-    });
   };
 
   return (
@@ -409,120 +365,8 @@ export const BackupRestoreModal: React.FC = () => {
           {/* TAB 2: PULIHKAN (RESTORE) */}
           {activeTab === 'restore' && (
             <div className="space-y-5">
-              {/* BAGIAN A: Riwayat Undo / Go Back Berurutan (Tanpa Perlu File JSON) */}
-              <div className="bg-amber-50/80 border-2 border-amber-300 rounded-2xl p-4 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <History className="w-5 h-5 text-amber-700 shrink-0" />
-                    <div>
-                      <h4 className="font-black text-sm text-purple-950">
-                        Riwayat Undo / Kembali ke Kegiatan Sebelumnya ({undoSnapshots?.length || 0})
-                      </h4>
-                      <p className="text-[11px] text-amber-900">
-                        Klik <strong>Restore</strong> untuk mundur berurutan ke kegiatan sebelumnya (sama seperti tombol Undo / Back).
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => undoLastStep()}
-                      disabled={!undoSnapshots || undoSnapshots.length === 0}
-                      className="inline-flex items-center gap-1 bg-sky-500 hover:bg-sky-400 disabled:opacity-45 text-slate-950 text-xs font-black px-3 py-1.5 rounded-xl transition cursor-pointer"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      <span>Undo 1 Langkah</span>
-                    </button>
-                    {redoSnapshots && redoSnapshots.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => redoLastStep()}
-                        className="inline-flex items-center gap-1 bg-indigo-500 hover:bg-indigo-400 text-white text-xs font-black px-3 py-1.5 rounded-xl transition cursor-pointer"
-                      >
-                        <RotateCw className="w-3.5 h-3.5" />
-                        <span>Redo ({redoSnapshots.length})</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={handleCreateManualCheckpoint}
-                      className="inline-flex items-center gap-1.5 bg-purple-950 hover:bg-purple-900 text-amber-300 text-xs font-black px-3 py-1.5 rounded-xl transition cursor-pointer"
-                    >
-                      <BookmarkPlus className="w-3.5 h-3.5" />
-                      <span>Simpan Titik Pulih</span>
-                    </button>
-                  </div>
-                </div>
-
-                {undoSnapshots && undoSnapshots.length > 0 ? (
-                  <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
-                    {undoSnapshots.map((snap, idx) => {
-                      const timeText = snap.savedAt
-                        ? new Date(snap.savedAt).toLocaleString('id-ID', {
-                            day: '2-digit',
-                            month: 'short',
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })
-                        : '-';
-                      return (
-                        <div
-                          key={snap.id}
-                          className="bg-white border border-amber-200 rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-2 shadow-2xs"
-                        >
-                          <div className="space-y-0.5 min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
-                              {idx === 0 && (
-                                <span className="text-[9.5px] font-black bg-amber-400 text-purple-950 px-1.5 py-0.5 rounded uppercase">
-                                  Langkah Terakhir
-                                </span>
-                              )}
-                              <span className="text-xs font-extrabold text-slate-900 truncate">
-                                {snap.label}
-                              </span>
-                            </div>
-                            <div className="text-[11px] text-slate-500 font-medium">
-                              {timeText} • {snap.transactions?.length || 0} transaksi •{' '}
-                              {snap.pajakRows?.length || 0} baris pajak
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => handleRestoreAutoSnapshot(snap.id, snap.label)}
-                              className="inline-flex items-center gap-1 text-xs font-black px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition cursor-pointer"
-                            >
-                              <RotateCcw className="w-3.5 h-3.5" />
-                              <span>Restore ke Sini</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => deleteUndoSnapshot(snap.id)}
-                              className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer"
-                              title="Hapus riwayat langkah ini"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <div className="bg-white/70 border border-amber-200/80 rounded-xl px-3 py-2.5 text-xs text-slate-600">
-                    Belum ada riwayat perubahan otomatis tersimpan. Setiap transaksi, edit, hapus, atau perubahan pajak akan otomatis tercatat untuk tombol Restore (Undo).
-                  </div>
-                )}
-              </div>
-
-              <div className="border-t border-slate-200 pt-3">
-                <h4 className="font-black text-xs text-slate-800 uppercase tracking-wide mb-1.5">
-                  Atau Pulihkan dari File Backup (.json)
-                </h4>
-                <div className="text-xs text-slate-600">
-                  Unggah berkas cadangan <code>.json</code> yang pernah Anda unduh sebelumnya untuk mengembalikan seluruh data transaksi, pajak, kop laporan, dan absensi tukang.
-                </div>
+              <div className="text-xs text-slate-600">
+                Unggah berkas cadangan <code>.json</code> yang pernah Anda unduh sebelumnya untuk mengembalikan seluruh data transaksi, kop laporan, dan absensi tukang.
               </div>
 
               {/* Upload Drop Zone */}
@@ -627,21 +471,13 @@ export const BackupRestoreModal: React.FC = () => {
                     >
                       Batal
                     </button>
-                      <button
-                        onClick={handleConfirmRestore}
-                        className={`font-extrabold text-xs sm:text-sm px-5 py-2.5 rounded-xl shadow-md transition active:scale-95 flex items-center gap-2 cursor-pointer ${
-                          confirmFileRestore
-                            ? 'bg-rose-600 hover:bg-rose-700 text-white animate-pulse'
-                            : 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                        }`}
-                      >
-                        <RefreshCw className="w-4 h-4" />
-                        <span>
-                          {confirmFileRestore
-                            ? 'Klik Sekali Lagi: Konfirmasi Pulihkan Data'
-                            : 'Terapkan & Pulihkan Data Sekarang'}
-                        </span>
-                      </button>
+                    <button
+                      onClick={handleConfirmRestore}
+                      className="bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs sm:text-sm px-5 py-2.5 rounded-xl shadow-md transition active:scale-95 flex items-center gap-2 cursor-pointer"
+                    >
+                      <RefreshCw className="w-4 h-4" />
+                      <span>Terapkan & Pulihkan Data Sekarang</span>
+                    </button>
                   </div>
                 </div>
               )}
@@ -745,7 +581,7 @@ export const BackupRestoreModal: React.FC = () => {
         <div className="p-4 sm:p-5 bg-slate-100 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0 rounded-b-3xl">
           <div className="text-xs text-slate-500 flex items-center gap-1.5">
             <ShieldCheck className="w-4 h-4 text-emerald-600" />
-            <span>Format berkas cadangan kompatibel dengan semua versi LPJ REVITALISASI.</span>
+            <span>Format berkas cadangan kompatibel dengan semua versi Ah Beres.</span>
           </div>
           <button
             onClick={closeBackupModal}

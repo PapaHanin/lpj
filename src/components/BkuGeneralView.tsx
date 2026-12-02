@@ -9,9 +9,6 @@ import {
   Calendar,
   Hash,
   Eye,
-  Sparkles,
-  RotateCcw,
-  RotateCw,
 } from 'lucide-react';
 import { useLpjStore } from '../store/lpjStore';
 import { buildMonthlyDinasBooks } from '../utils/dinasBooksBuilder';
@@ -34,11 +31,6 @@ export const BkuGeneralView: React.FC = () => {
     setActiveTab,
     openProfileModal,
     openSwapRenumberModal,
-    openRapikanModal,
-    undoLastStep,
-    redoLastStep,
-    undoSnapshots,
-    redoSnapshots,
     toggleTampilkanTarikTunaiDiBku,
   } = useLpjStore();
 
@@ -175,45 +167,6 @@ export const BkuGeneralView: React.FC = () => {
             <Hash className="w-4 h-4 text-sky-900" />
             <span>Ganti &amp; Urutkan</span>
           </button>
-
-          <button
-            onClick={openRapikanModal}
-            className="flex items-center space-x-1.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black px-3.5 py-2 rounded-xl shadow-md transition active:scale-95 cursor-pointer"
-            title="Rapikan uraian & nama toko ratusan transaksi lama sekaligus ke Format Dinas 2026"
-          >
-            <Sparkles className="w-4 h-4 text-slate-950" />
-            <span>Rapikan Format Dinas</span>
-          </button>
-
-          <button
-            onClick={() => undoLastStep()}
-            className={`flex items-center space-x-1.5 text-xs font-black px-3.5 py-2 rounded-xl shadow-md transition active:scale-95 cursor-pointer ${
-              undoSnapshots && undoSnapshots.length > 0
-                ? 'bg-sky-400 hover:bg-sky-300 text-slate-950'
-                : 'bg-sky-900/60 hover:bg-sky-800/80 text-sky-200 border border-sky-700/70'
-            }`}
-            title={
-              undoSnapshots && undoSnapshots.length > 0
-                ? `Undo / Kembali ke: ${undoSnapshots[0].label}`
-                : 'Undo / Kembali ke kegiatan sebelumnya'
-            }
-          >
-            <RotateCcw className="w-4 h-4" />
-            <span>
-              Restore{undoSnapshots && undoSnapshots.length > 0 ? ` (${undoSnapshots.length})` : ''}
-            </span>
-          </button>
-
-          {redoSnapshots && redoSnapshots.length > 0 && (
-            <button
-              onClick={() => redoLastStep()}
-              className="flex items-center space-x-1 bg-indigo-400 hover:bg-indigo-300 text-slate-950 text-xs font-black px-3 py-2 rounded-xl shadow-md transition active:scale-95 cursor-pointer"
-              title={`Maju / Redo (${redoSnapshots.length} langkah)`}
-            >
-              <RotateCw className="w-4 h-4" />
-              <span>Redo ({redoSnapshots.length})</span>
-            </button>
-          )}
 
           <button
             onClick={() => openTransactionModal()}

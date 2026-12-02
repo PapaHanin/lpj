@@ -520,7 +520,6 @@ export function buildMonthlyDinasBooks(
     const rawPajakRows = matchingPajak?.rows || [];
 
     // Identifikasi baris pungutan pajak yang belum ada setorannya pada bulan ini
-    const normalizeJp = (jp?: string) => (jp || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
     const taxOnlyRows = rawPajakRows.filter((r) => r.isTax && !r.isInitialRow);
     const unpaidTaxRowIds = new Set<string>();
     const setoranPool = taxOnlyRows.filter((r) => r.pengeluaran > 0);
@@ -536,10 +535,8 @@ export function buildMonthlyDinasBooks(
         const foundSetor = setoranPool.find((s) => {
           if (matchedSetorIds.has(s.id)) return false;
           if (s.pengeluaran !== pRow.penerimaan) return false;
-          if (pRow.linkedTxId && s.linkedTxId && pRow.linkedTxId !== s.linkedTxId) return false;
-          const jp1 = normalizeJp(pRow.jenisPajak);
-          const jp2 = normalizeJp(s.jenisPajak);
-          if (jp1 && jp2 && jp1 !== jp2) return false;
+          if (pRow.linkedTxId && s.linkedTxId && pRow.linkedTxId === s.linkedTxId) return true;
+          if (pRow.jenisPajak && s.jenisPajak && pRow.jenisPajak === s.jenisPajak) return true;
           return true;
         });
         if (foundSetor) {

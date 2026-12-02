@@ -23,8 +23,6 @@ import {
   ChevronDown,
   ChevronUp,
   Send,
-  RotateCcw,
-  RotateCw,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { useLpjStore } from '../store/lpjStore';
@@ -33,7 +31,6 @@ import { formatToSlashDate } from '../utils/dateUtils';
 import {
   hitungPajakDariBruto,
   detectTaxForTransaction,
-  extractDppForTransaction,
   generatePajakRowsFromTransactions,
 } from '../utils/pajakUtils';
 import {
@@ -62,7 +59,6 @@ export interface CustomTaxPreset {
 const CUSTOM_PAJAK_STORAGE_KEY = 'lpj_custom_jenis_pajak_v1';
 
 const DEFAULT_SINGLE_TAX_OPTIONS: { label: string; persen: number }[] = [
-  { label: 'PPh Pasal 4(2) SKA (3,5%)', persen: 3.5 },
   { label: 'PPh Pasal 4(2) (4%)', persen: 4 },
   { label: 'PPh Pasal 4(2) Kualifikasi Kecil (1,75%)', persen: 1.75 },
   { label: 'PPh Pasal 23 Sewa Alat (2%)', persen: 2 },
@@ -86,21 +82,14 @@ export const BkuPajakView: React.FC = () => {
     deletePajakRow,
     movePajakRow,
     markTaxRowAsPaid,
-    markTaxRowAsUnpaid,
-    markMultipleTaxRowsStatus,
     syncPajakFromTransactions,
     cleanUntaxedPajakRows,
     loadSamplePajakRows,
     openProfileModal,
-    undoLastStep,
-    redoLastStep,
-    undoSnapshots,
-    redoSnapshots,
     showToast,
   } = useLpjStore();
 
   const [showTaxRulesGuide, setShowTaxRulesGuide] = useState<boolean>(false);
-  const [statusSetorFilter, setStatusSetorFilter] = useState<'ALL' | 'BELUM' | 'SUDAH'>('ALL');
 
   // State Modal Catat Setor Pajak (1-Klik untuk baris "Belum setor")
   const [setorTargetRow, setSetorTargetRow] = useState<DinasPajakDisplayRow | null>(null);
@@ -111,7 +100,6 @@ export const BkuPajakView: React.FC = () => {
   // Modal Pilih Belanja Berpajak dari BKU
   const [isBatchSyncModalOpen, setIsBatchSyncModalOpen] = useState<boolean>(false);
   const [batchSelectedTxIds, setBatchSelectedTxIds] = useState<string[]>([]);
-  const [batchSyncDefaultStatus, setBatchSyncDefaultStatus] = useState<'SUDAH' | 'BELUM'>('SUDAH');
 
   // Daftar transaksi dari BKU Tunai (pengeluaran tunai) untuk dipilih langsung
   const bkuTunaiTransactions = useMemo(() => {
@@ -128,6 +116,12 @@ export const BkuPajakView: React.FC = () => {
   const [bulkTanggalApply, setBulkTanggalApply] = useState<string>('');
   const [bulkNomorBuktiApply, setBulkNomorBuktiApply] = useState<string>('');
   const [confirmDeleteIds, setConfirmDeleteIds] = useState<string[] | null>(null);
+
+  // Bersihkan ID yang sudah tidak ada di pajakRows
+  useEffect(() => {
+    const validIds = new Set(pajakRows.map((r) => r.id));
+    setSelectedRowIds((prev) => prev.filter((id) => validIds.has(id)));
+  }, [pajakRows]);
 
   // Custom Jenis Pajak Presets (disimpan di localStorage)
   const [customPresets, setCustomPresets] = useState<CustomTaxPreset[]>(() => {
@@ -236,33 +230,6 @@ export const BkuPajakView: React.FC = () => {
     return groupsToRender.flatMap((g) => g.pajakRows);
   }, [groupsToRender]);
 
-  // Bersihkan ID yang sudah tidak ada di daftar aktif
-  useEffect(() => {
-    const validIds = new Set(allRenderedRows.map((r) => r.id));
-    setSelectedRowIds((prev) => prev.filter((id) => validIds.has(id)));
-  }, [allRenderedRows]);
-
-  // Hitung ringkasan Status Setor (Belum Setor vs Sudah Setor) untuk filter & tombol centang
-  const statusSetorStats = useMemo(() => {
-    let belumCount = 0;
-    let belumNominal = 0;
-    let sudahCount = 0;
-    let sudahNominal = 0;
-    allRenderedRows.forEach((r) => {
-      if (r.isInitialRow || r.isNihilTax) return;
-      if (r.penerimaan > 0) {
-        if (r.isBelumSetor) {
-          belumCount++;
-          belumNominal += r.penerimaan;
-        } else {
-          sudahCount++;
-          sudahNominal += r.penerimaan;
-        }
-      }
-    });
-    return { belumCount, belumNominal, sudahCount, sudahNominal };
-  }, [allRenderedRows]);
-
   // Handler Modal 1-Klik Catat Penyetoran Pajak (BPN / BPD)
   const handleOpenSetorModal = (row: DinasPajakDisplayRow) => {
     const isDaerah =
@@ -341,16 +308,6 @@ export const BkuPajakView: React.FC = () => {
       return [
         { id: `tax-${ts}-1`, label: 'PPN', persen: 11, nominal: Math.round(base * 0.11) },
         { id: `tax-${ts}-2`, label: 'PPh 21', persen: 5, nominal: Math.round(base * 0.05) },
-      ];
-    }
-    if (jLower.includes('3,5') || jLower.includes('3.5') || jLower.includes('ska')) {
-      return [
-        {
-          id: `tax-${ts}-1`,
-          label: 'PPh Pasal 4(2) SKA (3,5%)',
-          persen: 3.5,
-          nominal: Math.round(base * 0.035),
-        },
       ];
     }
     if (jLower.includes('1,75') || jLower.includes('1.75')) {
@@ -454,7 +411,7 @@ export const BkuPajakView: React.FC = () => {
         { id: `tax-${ts}-1`, label: 'PPh 22 (1,5%)', persen: 1.5, nominal: Math.round(base * 0.015) },
       ];
     }
-    if (jLower.includes('daerah') || jLower.includes('pbjt') || jLower.includes('10%')) {
+    if (jLower.includes('daerah')) {
       return [
         {
           id: `tax-${ts}-1`,
@@ -585,7 +542,7 @@ export const BkuPajakView: React.FC = () => {
     if (!found) return;
 
     const cleanTgl = formatToSlashDate(found.tanggal);
-    const dppBase = extractDppForTransaction(found);
+    const nilai = found.pengeluaran || found.penerimaan || 0;
 
     // Deteksi otomatis kewajiban pajak berdasarkan aturan resmi P2SP KPP Pratama
     const detected = detectTaxForTransaction(found);
@@ -595,7 +552,7 @@ export const BkuPajakView: React.FC = () => {
       setFormTanggal(cleanTgl);
       setFormNomorBukti(found.nomorBukti || '');
       setFormUraian(found.uraian);
-      setFormNominalBelanja(dppBase);
+      setFormNominalBelanja(nilai);
       setFormJenisPajak(first.jenisPajak);
       setTaxItems(
         detected.map((d, idx) => ({
@@ -611,12 +568,12 @@ export const BkuPajakView: React.FC = () => {
       setFormTanggal(cleanTgl);
       setFormNomorBukti(found.nomorBukti || '');
       setFormUraian(found.uraian);
-      setFormNominalBelanja(dppBase);
+      setFormNominalBelanja(nilai);
       setDetectedTaxHint(
         'Perhatian: Upah tukang, material pasir & batu, serta pembelanjaan <= Rp 2.000.000 bebas potongan pajak (Pajak = Rp 0), sehingga tidak dicatat di Buku Pembantu Pajak.'
       );
       setFormJenisPajak('PPN');
-      setTaxItems(buildTaxItemsFromJenis('PPN', dppBase));
+      setTaxItems(buildTaxItemsFromJenis('PPN', nilai));
     }
   };
 
@@ -627,7 +584,17 @@ export const BkuPajakView: React.FC = () => {
       (t) => t.uraian.toLowerCase() === val.trim().toLowerCase()
     );
     if (matchedTx) {
-      handleSelectBkuTunaiTransaction(matchedTx.id);
+      setSelectedBkuTunaiTxId(matchedTx.id);
+      setFormTanggal(formatToSlashDate(matchedTx.tanggal));
+      setFormNomorBukti(matchedTx.nomorBukti || '');
+      const nilai = matchedTx.pengeluaran || 0;
+      setFormNominalBelanja(nilai);
+      setTaxItems((prev) =>
+        prev.map((item) => ({
+          ...item,
+          nominal: Math.round(nilai * ((Number(item.persen) || 0) / 100)),
+        }))
+      );
     }
   };
 
@@ -661,18 +628,13 @@ export const BkuPajakView: React.FC = () => {
       });
       return;
     }
-    const newRows = generatePajakRowsFromTransactions(selectedTxs, {
-      defaultStatusSetor: batchSyncDefaultStatus,
-    });
+    const newRows = generatePajakRowsFromTransactions(selectedTxs);
     setPajakRows(newRows);
     setIsBatchSyncModalOpen(false);
     showToast({
       type: 'success',
       title: 'Belanja Berpajak Disinkronkan',
-      message:
-        batchSyncDefaultStatus === 'BELUM'
-          ? `${selectedTxs.length} transaksi dimasukkan dengan status Belum Setor (tombol Setor Pajak tampil di BKU Pajak).`
-          : `${selectedTxs.length} transaksi belanja berpajak berhasil dimasukkan ke Buku Pembantu Pajak.`,
+      message: `${selectedTxs.length} transaksi belanja berpajak berhasil dimasukkan ke Buku Pembantu Pajak.`,
     });
   };
 
@@ -1130,36 +1092,6 @@ export const BkuPajakView: React.FC = () => {
           </button>
 
           <button
-            onClick={() => undoLastStep()}
-            className={`flex items-center space-x-1.5 text-xs font-black px-3 py-2 rounded-xl shadow-md transition active:scale-95 cursor-pointer ${
-              undoSnapshots && undoSnapshots.length > 0
-                ? 'bg-sky-400 hover:bg-sky-300 text-purple-950'
-                : 'bg-purple-900/70 hover:bg-purple-800 text-sky-200 border border-sky-700/60'
-            }`}
-            title={
-              undoSnapshots && undoSnapshots.length > 0
-                ? `Undo / Kembali ke: ${undoSnapshots[0].label}`
-                : 'Undo / Kembali ke kegiatan sebelumnya'
-            }
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>
-              Restore{undoSnapshots && undoSnapshots.length > 0 ? ` (${undoSnapshots.length})` : ''}
-            </span>
-          </button>
-
-          {redoSnapshots && redoSnapshots.length > 0 && (
-            <button
-              onClick={() => redoLastStep()}
-              className="flex items-center space-x-1 bg-indigo-400 hover:bg-indigo-300 text-purple-950 text-xs font-black px-3 py-2 rounded-xl shadow-md transition active:scale-95 cursor-pointer"
-              title={`Maju / Redo (${redoSnapshots.length} langkah)`}
-            >
-              <RotateCw className="w-3.5 h-3.5" />
-              <span>Redo ({redoSnapshots.length})</span>
-            </button>
-          )}
-
-          <button
             onClick={openProfileModal}
             className="flex items-center space-x-1 bg-purple-900/80 hover:bg-purple-800 text-amber-300 border border-amber-400/30 text-xs font-bold px-3 py-2 rounded-xl transition active:scale-95 cursor-pointer"
           >
@@ -1276,63 +1208,7 @@ export const BkuPajakView: React.FC = () => {
         </div>
       )}
 
-      {/* Kontrol Status Setor Pajak (Khusus Transaksi Lama & Baru) */}
-      <div className="bg-white border-2 border-purple-200 rounded-2xl p-3.5 shadow-xs flex flex-wrap items-center justify-between gap-3 print:hidden">
-        <div className="flex items-start gap-2.5 text-xs">
-          <div className="p-2 rounded-xl bg-amber-100 text-amber-800 border border-amber-300 shrink-0">
-            <CheckSquare className="w-4 h-4" />
-          </div>
-          <div>
-            <p className="font-black text-purple-950">
-              Centang Status Setor Pajak (Khusus Atur Transaksi Lama: Belum Setor / Sudah Setor)
-            </p>
-            <p className="text-[11px] text-slate-600 mt-0.5 leading-snug">
-              Pada kolom <strong>Status Setor</strong> di tabel: hilangkan centang <strong>Sudah Setor</strong> untuk mengubah transaksi lama menjadi <strong>Belum Setor</strong> — tulisan <strong>Belum setor</strong> dan tombol <strong>Setor Pajak</strong> akan langsung muncul di BKU Pajak.
-            </p>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setStatusSetorFilter('ALL')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
-              statusSetorFilter === 'ALL'
-                ? 'bg-purple-950 text-amber-300 border-purple-950 shadow-xs'
-                : 'bg-slate-50 text-slate-700 border-slate-300 hover:bg-slate-100'
-            }`}
-          >
-            Semua ({statusSetorStats.belumCount + statusSetorStats.sudahCount})
-          </button>
-          <button
-            type="button"
-            onClick={() => setStatusSetorFilter('BELUM')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-black border transition cursor-pointer ${
-              statusSetorFilter === 'BELUM'
-                ? 'bg-amber-500 text-purple-950 border-amber-600 shadow-xs'
-                : 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
-            }`}
-          >
-            Belum Setor ({statusSetorStats.belumCount})
-            {statusSetorStats.belumNominal > 0
-              ? ` • ${formatRupiah(statusSetorStats.belumNominal)}`
-              : ''}
-          </button>
-          <button
-            type="button"
-            onClick={() => setStatusSetorFilter('SUDAH')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
-              statusSetorFilter === 'SUDAH'
-                ? 'bg-emerald-700 text-white border-emerald-800 shadow-xs'
-                : 'bg-emerald-50 text-emerald-900 border-emerald-300 hover:bg-emerald-100'
-            }`}
-          >
-            Sudah Setor ({statusSetorStats.sudahCount})
-          </button>
-        </div>
-      </div>
-
-      {/* Toolbar Aksi Kotak Centang (Checkbox) - Membantu Ubah Status Setor, Edit atau Hapus Transaksi */}
+      {/* Toolbar Aksi Kotak Centang (Checkbox) - Membantu Edit atau Hapus Transaksi */}
       <div
         className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-2xl border transition-all print:hidden ${
           selectedRowIds.length > 0
@@ -1365,63 +1241,13 @@ export const BkuPajakView: React.FC = () => {
               </span>
             ) : (
               <span>
-                Centang kotak kiri untuk ubah status Belum/Sudah Setor massal, edit, atau hapus baris
+                Klik kotak centang di sebelah kiri baris tabel untuk memilih transaksi yang ingin diedit atau dihapus
               </span>
             )}
           </span>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
-          <button
-            type="button"
-            disabled={selectedRowIds.length === 0}
-            onClick={() => {
-              markMultipleTaxRowsStatus(selectedRowIds, 'BELUM');
-              setSelectedRowIds([]);
-              showToast({
-                type: 'info',
-                title: 'Ditandai Belum Setor',
-                message:
-                  'Transaksi yang dicentang diubah ke Belum Setor. Tulisan "Belum setor" dan tombol "Setor Pajak" kini muncul di BKU Pajak.',
-              });
-            }}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-black transition cursor-pointer ${
-              selectedRowIds.length > 0
-                ? 'bg-purple-950 hover:bg-purple-900 text-amber-300 shadow-sm'
-                : 'bg-purple-900/40 text-purple-400/50 border border-purple-800/40 cursor-not-allowed'
-            }`}
-          >
-            <Square className="w-3.5 h-3.5" />
-            <span>
-              Tandai Belum Setor {selectedRowIds.length > 0 ? `(${selectedRowIds.length})` : ''}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            disabled={selectedRowIds.length === 0}
-            onClick={() => {
-              markMultipleTaxRowsStatus(selectedRowIds, 'SUDAH');
-              setSelectedRowIds([]);
-              showToast({
-                type: 'success',
-                title: 'Ditandai Sudah Setor',
-                message:
-                  'Transaksi yang dicentang ditandai Sudah Setor beserta baris penyetoran BPN/BPD.',
-              });
-            }}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-black transition cursor-pointer ${
-              selectedRowIds.length > 0
-                ? 'bg-emerald-700 hover:bg-emerald-600 text-white shadow-sm'
-                : 'bg-purple-900/40 text-purple-400/50 border border-purple-800/40 cursor-not-allowed'
-            }`}
-          >
-            <CheckSquare className="w-3.5 h-3.5" />
-            <span>
-              Tandai Sudah Setor {selectedRowIds.length > 0 ? `(${selectedRowIds.length})` : ''}
-            </span>
-          </button>
-
           <button
             type="button"
             disabled={selectedRowIds.length === 0}
@@ -1541,9 +1367,6 @@ export const BkuPajakView: React.FC = () => {
                   <th className="border border-black py-2 px-2 w-28 align-middle">
                     Saldo (Rp)
                   </th>
-                  <th className="border border-black py-2 px-2 w-36 align-middle print:hidden bg-amber-100">
-                    Status Setor Pajak
-                  </th>
                   <th className="border border-black py-2 px-1.5 w-28 align-middle print:hidden bg-slate-100">
                     Aksi
                   </th>
@@ -1552,38 +1375,24 @@ export const BkuPajakView: React.FC = () => {
               <tbody>
                 {(() => {
                   const isSearching = searchQuery.trim().length > 0;
-                  let rowsToDisplay = isSearching
+                  const rowsToDisplay = isSearching
                     ? group.pajakRows.filter(
                         (r) => !r.isInitialRow && matchesDinasPajakSearch(r, searchQuery)
                       )
                     : group.pajakRows;
 
-                  if (statusSetorFilter === 'BELUM') {
-                    rowsToDisplay = rowsToDisplay.filter((r) => !r.isInitialRow && r.isBelumSetor);
-                  } else if (statusSetorFilter === 'SUDAH') {
-                    rowsToDisplay = rowsToDisplay.filter(
-                      (r) => !r.isInitialRow && !r.isBelumSetor && (r.penerimaan > 0 || r.pengeluaran > 0)
-                    );
-                  }
-
-                  if ((isSearching || statusSetorFilter !== 'ALL') && rowsToDisplay.length === 0) {
+                  if (isSearching && rowsToDisplay.length === 0) {
                     return (
                       <tr>
                         <td
-                          colSpan={13}
+                          colSpan={12}
                           className="border border-black py-8 px-4 text-center bg-amber-50/60 text-slate-700"
                         >
                           <p className="font-bold text-sm text-slate-800">
-                            {isSearching
-                              ? `Tidak ada catatan pajak yang cocok dengan "${searchQuery}" pada bulan ${group.label}.`
-                              : statusSetorFilter === 'BELUM'
-                              ? `Tidak ada pajak berstatus Belum Setor pada bulan ${group.label}.`
-                              : `Tidak ada pajak berstatus Sudah Setor pada bulan ${group.label}.`}
+                            Tidak ada catatan pajak yang cocok dengan &quot;{searchQuery}&quot; pada bulan {group.label}.
                           </p>
                           <p className="text-xs text-slate-500 mt-1">
-                            {isSearching
-                              ? 'Coba kata kunci lain (uraian, no. bukti, nomor faktur/NTPN, jenis pajak, atau nominal).'
-                              : 'Centang atau hilangkan centang pada kolom Status Setor Pajak jika ingin mengubah status transaksi lama.'}
+                            Coba kata kunci lain (uraian, no. bukti, nomor faktur/NTPN, jenis pajak, atau nominal).
                           </p>
                         </td>
                       </tr>
@@ -1606,7 +1415,6 @@ export const BkuPajakView: React.FC = () => {
                             <td className="border border-black py-2 px-2 text-right">&nbsp;</td>
                             <td className="border border-black py-2 px-2 text-right">&nbsp;</td>
                             <td className="border border-black py-2 px-2 text-right bg-[#c6efce]">&nbsp;</td>
-                            <td className="border border-black py-2 px-1.5 text-center print:hidden bg-amber-50/40">&nbsp;</td>
                             <td className="border border-black py-2 px-1.5 text-center print:hidden bg-slate-50/50">&nbsp;</td>
                           </tr>
                         ))}
@@ -1723,85 +1531,6 @@ export const BkuPajakView: React.FC = () => {
                           {r.saldo > 0 ? formatRupiah(r.saldo, false) : '-'}
                         </td>
 
-                        {/* Kolom Khusus Centang Status Setor Pajak (Hidden in Print) */}
-                        <td className="border border-black py-1 px-1.5 text-center print:hidden bg-amber-50/40 whitespace-nowrap">
-                          {r.isInitialRow ? (
-                            <span className="text-[10px] text-slate-400 italic">-</span>
-                          ) : r.isNihilTax ? (
-                            <span className="text-[10px] font-semibold text-slate-500">Nihil 0%</span>
-                          ) : r.penerimaan > 0 ? (
-                            r.isBelumSetor ? (
-                              <div className="flex items-center justify-center gap-1">
-                                <label
-                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-amber-400 bg-amber-100 text-amber-950 text-[10px] font-bold cursor-pointer hover:bg-amber-200"
-                                  title="Centang untuk catat penyetoran pajak (BPN/BPD)"
-                                >
-                                  <input
-                                    type="checkbox"
-                                    checked={false}
-                                    onChange={() => handleOpenSetorModal(r)}
-                                    className="w-3 h-3 accent-emerald-600 cursor-pointer"
-                                  />
-                                  <span>Belum Setor</span>
-                                </label>
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenSetorModal(r)}
-                                  className="px-1.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-black inline-flex items-center gap-0.5 cursor-pointer shadow-xs"
-                                  title="Klik untuk catat setor pajak (BPN/BPD + NTPN/NTPD)"
-                                >
-                                  <Send className="w-2.5 h-2.5" />
-                                  <span>Setor Pajak</span>
-                                </button>
-                              </div>
-                            ) : (
-                              <label
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-emerald-400 bg-emerald-50 text-emerald-900 text-[10px] font-bold cursor-pointer hover:bg-amber-100 hover:border-amber-400 hover:text-amber-950 transition"
-                                title="Sudah Setor — Hilangkan centang untuk ubah menjadi Belum Setor agar tombol Setor Pajak muncul"
-                              >
-                                <input
-                                  type="checkbox"
-                                  checked={true}
-                                  onChange={() => {
-                                    markTaxRowAsUnpaid(r.id);
-                                    showToast({
-                                      type: 'info',
-                                      title: 'Status Diubah: Belum Setor',
-                                      message:
-                                        'Pajak ditandai Belum Setor. Tulisan "Belum setor" dan tombol "Setor Pajak" kini muncul di BKU Pajak.',
-                                    });
-                                  }}
-                                  className="w-3 h-3 accent-emerald-600 cursor-pointer"
-                                />
-                                <span>Sudah Setor</span>
-                              </label>
-                            )
-                          ) : r.pengeluaran > 0 ? (
-                            <label
-                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-emerald-300 bg-emerald-50/80 text-emerald-800 text-[10px] font-bold cursor-pointer hover:bg-amber-100 hover:border-amber-400 hover:text-amber-950 transition"
-                              title="Baris penyetoran — Hilangkan centang untuk batalkan setoran menjadi Belum Setor"
-                            >
-                              <input
-                                type="checkbox"
-                                checked={true}
-                                onChange={() => {
-                                  markTaxRowAsUnpaid(r.id);
-                                  showToast({
-                                    type: 'info',
-                                    title: 'Setoran Dibatalkan (Belum Setor)',
-                                    message:
-                                      'Baris setor dihapus & pajak dikembalikan menjadi Belum Setor (tombol Setor Pajak muncul).',
-                                  });
-                                }}
-                                className="w-3 h-3 accent-emerald-600 cursor-pointer"
-                              />
-                              <span>Bukti Setor</span>
-                            </label>
-                          ) : (
-                            <span className="text-[10px] text-slate-400">-</span>
-                          )}
-                        </td>
-
                         {/* Aksi (Hidden in Print) */}
                         <td className="border border-black py-1 px-1 text-center print:hidden bg-slate-50/80 whitespace-nowrap">
                           {!r.isInitialRow ? (
@@ -1814,7 +1543,7 @@ export const BkuPajakView: React.FC = () => {
                                   title="Catat Penyetoran Pajak (BPN/BPD + NTPN/NTPD)"
                                 >
                                   <Send className="w-2.5 h-2.5" />
-                                  <span>Setor Pajak</span>
+                                  <span>Setor</span>
                                 </button>
                               )}
                               <button
@@ -1887,7 +1616,6 @@ export const BkuPajakView: React.FC = () => {
                       ? formatRupiah(group.saldoAkhirPajak, false)
                       : '-'}
                   </td>
-                  <td className="border border-black py-1.5 px-1 print:hidden bg-amber-50/40"></td>
                   <td className="border border-black py-1.5 px-1 print:hidden bg-slate-100"></td>
                 </tr>
 
@@ -1909,7 +1637,6 @@ export const BkuPajakView: React.FC = () => {
                       : '-'}
                   </td>
                   <td className="border-none bg-white"></td>
-                  <td className="border-none print:hidden bg-white"></td>
                   <td className="border-none print:hidden bg-white"></td>
                 </tr>
               </tbody>
@@ -2137,8 +1864,7 @@ export const BkuPajakView: React.FC = () => {
                         className="w-full border-2 border-purple-900/30 rounded-xl px-3 py-2 font-bold text-slate-900 bg-white cursor-pointer"
                       >
                         <optgroup label="Kewajiban Pajak P2SP Resmi (KPP Pratama Palu)">
-                          <option value="PPh Pasal 4(2) SKA (3,5%)">PPh Final Ps 4(2) (3,5%) - Jasa Perencana / Pengawas Ber-SKA</option>
-                          <option value="PPh Pasal 4(2)">PPh Final Ps 4(2) (4%) - Jasa Perencana / Pengawas Non-SKA</option>
+                          <option value="PPh Pasal 4(2)">PPh Final Ps 4(2) (4%) - Jasa Perencana / Pengawas</option>
                           <option value="PPh Final Konstruksi">PPh Final Ps 4(2) (4%) - Pelaksanaan Borongan Konstruksi</option>
                           <option value="PPh 4(2) Kecil">PPh Final Ps 4(2) (1,75%) - Kualifikasi Usaha Kecil</option>
                           <option value="PPh 23">PPh Pasal 23 (2%) - Sewa Alat / Molen / Angkutan</option>
@@ -3053,77 +2779,45 @@ export const BkuPajakView: React.FC = () => {
               </button>
             </div>
 
-            {/* Selection Quick Bar & Status Setor Awal untuk Transaksi Lama */}
-            <div className="space-y-2 mb-3 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2 bg-purple-50 p-2.5 rounded-2xl border border-purple-200">
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const taxableIds = transactions
-                        .filter((t) => t.metode !== 'TARIK_TUNAI' && t.pengeluaran > 0 && detectTaxForTransaction(t).length > 0)
-                        .map((t) => t.id);
-                      setBatchSelectedTxIds(taxableIds);
-                    }}
-                    className="px-3 py-1 bg-purple-950 text-amber-300 font-bold rounded-lg hover:bg-purple-900 cursor-pointer"
-                  >
-                    Pilih Hanya yang Kena Pajak ({transactions.filter((t) => t.pengeluaran > 0 && detectTaxForTransaction(t).length > 0).length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const allExpenseIds = transactions
-                        .filter((t) => t.metode !== 'TARIK_TUNAI' && t.pengeluaran > 0)
-                        .map((t) => t.id);
-                      setBatchSelectedTxIds(allExpenseIds);
-                    }}
-                    className="px-3 py-1 bg-white text-purple-950 font-bold border border-purple-300 rounded-lg hover:bg-purple-100 cursor-pointer"
-                  >
-                    Pilih Semua Belanja
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setBatchSelectedTxIds([])}
-                    className="px-3 py-1 text-slate-600 hover:text-slate-900 font-bold cursor-pointer"
-                  >
-                    Hapus Pilihan
-                  </button>
-                </div>
-
-                <span className="font-bold text-purple-950">
-                  <strong>{batchSelectedTxIds.length}</strong> transaksi terpilih
-                </span>
+            {/* Selection Quick Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-purple-50 p-2.5 rounded-2xl border border-purple-200 mb-3 text-xs">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const taxableIds = transactions
+                      .filter((t) => t.metode !== 'TARIK_TUNAI' && t.pengeluaran > 0 && detectTaxForTransaction(t).length > 0)
+                      .map((t) => t.id);
+                    setBatchSelectedTxIds(taxableIds);
+                  }}
+                  className="px-3 py-1 bg-purple-950 text-amber-300 font-bold rounded-lg hover:bg-purple-900 cursor-pointer"
+                >
+                  Pilih Hanya yang Kena Pajak ({transactions.filter((t) => t.pengeluaran > 0 && detectTaxForTransaction(t).length > 0).length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const allExpenseIds = transactions
+                      .filter((t) => t.metode !== 'TARIK_TUNAI' && t.pengeluaran > 0)
+                      .map((t) => t.id);
+                    setBatchSelectedTxIds(allExpenseIds);
+                  }}
+                  className="px-3 py-1 bg-white text-purple-950 font-bold border border-purple-300 rounded-lg hover:bg-purple-100 cursor-pointer"
+                >
+                  Pilih Semua Belanja
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBatchSelectedTxIds([])}
+                  className="px-3 py-1 text-slate-600 hover:text-slate-900 font-bold cursor-pointer"
+                >
+                  Hapus Pilihan
+                </button>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 bg-amber-50 p-2.5 rounded-2xl border border-amber-300">
-                <span className="font-black text-purple-950">
-                  Status Setor untuk Transaksi Lama yang Dipilih:
-                </span>
-                <div className="flex flex-wrap gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setBatchSyncDefaultStatus('SUDAH')}
-                    className={`px-3 py-1 rounded-lg font-black border cursor-pointer transition ${
-                      batchSyncDefaultStatus === 'SUDAH'
-                        ? 'bg-emerald-700 text-white border-emerald-800'
-                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
-                    }`}
-                  >
-                    Sudah Disetor Semua (BPN/BPD Otomatis)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setBatchSyncDefaultStatus('BELUM')}
-                    className={`px-3 py-1 rounded-lg font-black border cursor-pointer transition ${
-                      batchSyncDefaultStatus === 'BELUM'
-                        ? 'bg-amber-500 text-purple-950 border-amber-600'
-                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
-                    }`}
-                  >
-                    Belum Setor (Munculkan Tombol Setor Pajak)
-                  </button>
-                </div>
-              </div>
+              <span className="font-bold text-purple-950">
+                <strong>{batchSelectedTxIds.length}</strong> transaksi terpilih
+              </span>
             </div>
 
             {/* List Transaksi */}

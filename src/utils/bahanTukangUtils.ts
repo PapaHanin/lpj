@@ -31,16 +31,6 @@ export const INITIAL_BANGUNAN_LIST: BangunanProyek[] = [
   },
 ];
 
-export const EMPTY_BANGUNAN_LIST: BangunanProyek[] = [
-  {
-    id: 'bangunan-1',
-    nama: 'Pekerjaan Pembangunan / Rehabilitasi Sekolah',
-    kode: 'BG-01',
-    lokasi: '',
-    keterangan: 'Pekerjaan Utama',
-  },
-];
-
 export interface HariKerjaColDef {
   key: keyof HariKerjaRecord;
   weekGroup: 1 | 2;
@@ -569,7 +559,7 @@ export function createDefaultWeeksForBangunan(
   initialWorkers?: PekerjaTukang[]
 ): AbsenMingguanTukang[] {
   const baseWorkers = sortWorkersByRoleHierarchy(
-    initialWorkers !== undefined
+    initialWorkers && initialWorkers.length > 0
       ? initialWorkers
       : bangunanId === 'bangunan-2'
       ? DEFAULT_WORKERS_BANGUNAN_2
@@ -647,21 +637,6 @@ export const INITIAL_ABSEN_DATA: AbsenMingguanTukang[] = [
   ...createDefaultWeeksForBangunan('bangunan-2', 'Pembangunan Ruang Perpustakaan', DEFAULT_WORKERS_BANGUNAN_2),
   ...createDefaultWeeksForBangunan('bangunan-3', 'Rehabilitasi Ruang Kelas', DEFAULT_WORKERS_BANGUNAN_3),
 ];
-
-export function createEmptyAbsenData(
-  namaSekolah = '',
-  lokasi = ''
-): AbsenMingguanTukang[] {
-  return createDefaultWeeksForBangunan(
-    'bangunan-1',
-    'Pekerjaan Pembangunan / Rehabilitasi Sekolah',
-    []
-  ).map((w) => ({
-    ...w,
-    namaSekolah,
-    lokasi,
-  }));
-}
 
 /**
  * Menghitung total hari kerja (angka) dari record 2 minggu (14 hari)
