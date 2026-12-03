@@ -10,6 +10,10 @@ import {
   Receipt,
   Layers,
   Info,
+  Zap,
+  ChevronDown,
+  ChevronUp,
+  ShieldCheck,
 } from 'lucide-react';
 import { useLpjStore } from '../store/lpjStore';
 import {
@@ -32,12 +36,14 @@ import {
   DINAS_TEMPLATES,
   DinasBuktiPrefix,
   SubItemTaxAddonMode,
+  buildAutoTaxProposalForManualTx,
   buildDinasTemplateOutput,
   buildManualDinasUraianFromRincian,
   computeSubItemTaxAddonAmount,
   detectSubItemTaxAddon,
   formatSubItemsForDinasUraian,
   getNextDinasBuktiNumber,
+  inferSmartManualMeta,
   syncDppAmountInUraian,
 } from '../utils/dinasTemplateUtils';
 
@@ -101,12 +107,22 @@ export const TransactionModal: React.FC = () => {
   const [tplNomorNtpn1, setTplNomorNtpn1] = useState<string>('');
   const [tplNomorNtpn2, setTplNomorNtpn2] = useState<string>('');
 
+  // Mode Input Ringkas vs Lengkap + Pajak Otomatis 1-Klik & Deteksi Cerdas
+  const [inputUiMode, setInputUiMode] = useState<'RINGKAS' | 'LENGKAP'>('RINGKAS');
+  const [showAdvancedDetails, setShowAdvancedDetails] = useState<boolean>(false);
+  const [userTouchedJenisBiaya, setUserTouchedJenisBiaya] = useState<boolean>(false);
+  const [userTouchedNomorBukti, setUserTouchedNomorBukti] = useState<boolean>(false);
+  const [manualAutoTaxEnabled, setManualAutoTaxEnabled] = useState<boolean>(true);
+  const [manualAutoTaxMode, setManualAutoTaxMode] = useState<'BRUTO' | 'DPP'>('BRUTO');
+  const [manualAutoTaxStatus, setManualAutoTaxStatus] = useState<'BELUM' | 'SUDAH'>('BELUM');
+
   // Recommend Kwitansi number based on transaction date
   const handleRecommendKwFromDate = () => {
     if (!tanggal) return;
     const sugg = suggestBkuForDate(transactions, tanggal, transactionToEdit?.id);
     const kwNumStr = `KW-${String(sugg.suggestedNum).padStart(3, '0')}`;
     setNomorBukti(kwNumStr);
+    setUserTouchedNomorBukti(true);
     if (sugg.conflictsWithExisting) {
       setShiftSubsequentBku(true);
     }
@@ -133,6 +149,7 @@ export const TransactionModal: React.FC = () => {
     );
     setTanggal(harmonizedDate);
     setIsoDate(indonesianDateToIso(harmonizedDate));
+    setUserTouchedNomorBukti(true);
     setBkuSuggestionNotice(
       `Tanggal transaksi berhasil diselaraskan menjadi ${harmonizedDate} mengikuti urutan kwitansi ${nomorBukti}.`
     );
@@ -236,6 +253,11 @@ export const TransactionModal: React.FC = () => {
       setTemplateKategori('manual');
       setTplNominalMode('DPP');
       setAutoUraianFromRincian(false);
+      setInputUiMode('LENGKAP');
+      setShowAdvancedDetails(true);
+      setUserTouchedJenisBiaya(true);
+      setUserTouchedNomorBukti(true);
+      setManualAutoTaxEnabled(false);
     } else {
       // Default new transaction: tanggal otomatis mengikuti tanggal bulan berjalan, nomor bukti KW-xxx berjalan
       const { slashDate, isoDate: defaultIso } = getDefaultDateForRunningMonth();
@@ -259,6 +281,18 @@ export const TransactionModal: React.FC = () => {
       setInitialDetectedTaxAddon({ mode: 'NONE', fixedDiff: 0 });
       setEditTaxAddonMode('NONE');
       setFixedTaxAddonAmount(0);
+      const opensComplete = Boolean(
+        modalPreset?.metode === 'TARIK_TUNAI' ||
+          (modalPreset?.metode === 'BANK' && modalPreset?.jenis === 'PENERIMAAN') ||
+          modalPreset?.withSubItems
+      );
+      setInputUiMode(opensComplete ? 'LENGKAP' : 'RINGKAS');
+      setShowAdvancedDetails(false);
+      setUserTouchedJenisBiaya(false);
+      setUserTouchedNomorBukti(Boolean(modalPreset?.nomorBukti));
+      setManualAutoTaxEnabled(true);
+      setManualAutoTaxMode('BRUTO');
+      setManualAutoTaxStatus('BELUM');
 
       // Reset Template Cepat Format Dinas
       const initialTpl: DinasTemplateKategori =
@@ -330,6 +364,7 @@ export const TransactionModal: React.FC = () => {
       return;
     }
 
+    setUserTouchedNomorBukti(true);
     if (!tplToko && penerima) {
       setTplToko(penerima);
     }
@@ -675,12 +710,124 @@ export const TransactionModal: React.FC = () => {
     pajakRows,
   ]);
 
+  const smartManualMeta = useMemo(() => {
+    if (transactionToEdit || isUsingDinasTemplate) return null;
+    return inferSmartManualMeta({
+      uraian,
+      nominal: totalNominal,
+      metode,
+      jenis,
+      subItems: hasSubItems ? subItems : undefined,
+    });
+  }, [transactionToEdit, isUsingDinasTemplate, uraian, totalNominal, metode, jenis, hasSubItems, subItems]);
+
+  // Deteksi Cerdas di Belakang Layar: Jenis Biaya & Prefix Nomor Bukti otomatis saat belum diedit manual
+  useEffect(() => {
+    if (!isTransactionModalOpen || transactionToEdit || isUsingDinasTemplate || !smartManualMeta) {
+      return;
+    }
+    if (!userTouchedJenisBiaya && jenis === 'PENGELUARAN') {
+      if (smartManualMeta.suggestedJenisBiaya !== jenisBiaya) {
+        setJenisBiaya(smartManualMeta.suggestedJenisBiaya);
+      }
+    }
+    if (!userTouchedNomorBukti && !modalPreset?.nomorBukti && !shiftSubsequentBku) {
+      const refDate = tanggal || '01/08/2026';
+      let nextAutoNo = '';
+      if (smartManualMeta.suggestedPrefix === 'SP2D') {
+        nextAutoNo = 'SP2D-001';
+      } else if (smartManualMeta.suggestedPrefix === 'BKT') {
+        nextAutoNo = 'BKT-001';
+      } else if (
+        smartManualMeta.suggestedPrefix === 'TF' ||
+        smartManualMeta.suggestedPrefix === 'SPL' ||
+        smartManualMeta.suggestedPrefix === 'NT'
+      ) {
+        nextAutoNo = getNextDinasBuktiNumber(
+          smartManualMeta.suggestedPrefix,
+          refDate,
+          transactions,
+          pajakRows
+        );
+      } else {
+        nextAutoNo = suggestBkuForDate(transactions, refDate).suggestedNo;
+      }
+      if (nextAutoNo && nextAutoNo !== nomorBukti) {
+        setNomorBukti(nextAutoNo);
+      }
+    }
+  }, [
+    isTransactionModalOpen,
+    transactionToEdit,
+    isUsingDinasTemplate,
+    smartManualMeta,
+    userTouchedJenisBiaya,
+    userTouchedNomorBukti,
+    modalPreset?.nomorBukti,
+    shiftSubsequentBku,
+    jenis,
+    jenisBiaya,
+    tanggal,
+    transactions,
+    pajakRows,
+    nomorBukti,
+  ]);
+
+  const autoManualTaxPreview = useMemo(() => {
+    if (
+      transactionToEdit ||
+      isUsingDinasTemplate ||
+      jenis !== 'PENGELUARAN' ||
+      metode === 'TARIK_TUNAI' ||
+      totalNominal <= 0
+    ) {
+      return null;
+    }
+    return buildAutoTaxProposalForManualTx(
+      {
+        tanggal: tanggal || '01/08/2026',
+        uraian,
+        penerima,
+        nomorBukti,
+        metode,
+        jenis,
+        nominalInput: totalNominal,
+        taxNominalMode: manualAutoTaxMode,
+        statusSetor: manualAutoTaxStatus,
+        subItems: hasSubItems ? subItems : undefined,
+      },
+      transactions,
+      pajakRows
+    );
+  }, [
+    transactionToEdit,
+    isUsingDinasTemplate,
+    jenis,
+    metode,
+    totalNominal,
+    tanggal,
+    uraian,
+    penerima,
+    nomorBukti,
+    manualAutoTaxMode,
+    manualAutoTaxStatus,
+    hasSubItems,
+    subItems,
+    transactions,
+    pajakRows,
+  ]);
+
   const effectiveTotalNominal = isUsingDinasTemplate
     ? Math.max(
         dinasTemplatePreview?.penerimaan || 0,
         dinasTemplatePreview?.pengeluaran || 0
       )
+    : !transactionToEdit && manualAutoTaxEnabled && autoManualTaxPreview?.eligible
+    ? autoManualTaxPreview.finalPengeluaran
     : totalNominal;
+
+  const isRingkasMode =
+    !transactionToEdit && inputUiMode === 'RINGKAS' && templateKategori === 'manual';
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -731,7 +878,7 @@ export const TransactionModal: React.FC = () => {
       return;
     }
 
-    // Jalur 2: Mode Manual / Edit Transaksi Lama
+    // Jalur 2: Mode Manual / Ringkas / Edit Transaksi Lama
     if (!uraian.trim()) {
       showToast({
         type: 'warning',
@@ -759,6 +906,13 @@ export const TransactionModal: React.FC = () => {
     const resolvedMetode = isSp2dOrPenarikan ? 'TARIK_TUNAI' : metode;
     const resolvedJenis = isSp2dOrPenarikan ? 'PENERIMAAN' : jenis;
 
+    const shouldApplyManualAutoTax =
+      !transactionToEdit &&
+      !isSp2dOrPenarikan &&
+      resolvedJenis === 'PENGELUARAN' &&
+      manualAutoTaxEnabled &&
+      Boolean(autoManualTaxPreview?.eligible && autoManualTaxPreview.taxRows.length > 0);
+
     let penerimaan = 0;
     let pengeluaran = 0;
 
@@ -770,18 +924,22 @@ export const TransactionModal: React.FC = () => {
       pengeluaran = 0;
     } else {
       penerimaan = 0;
-      pengeluaran = totalNominal;
+      pengeluaran =
+        shouldApplyManualAutoTax && autoManualTaxPreview
+          ? autoManualTaxPreview.finalPengeluaran
+          : totalNominal;
     }
 
     const syncedDppValue =
       activeTaxAddonMode === 'PPN_11_TAXABLE' ? subItemCalc.taxableDppTotal : subItemsTotal;
-    const finalUraian =
-      transactionToEdit &&
-      hasSubItems &&
-      activeTaxAddonMode !== 'NONE' &&
-      activeTaxAddonMode !== 'FIXED_ADDON'
-        ? syncDppAmountInUraian(uraian, syncedDppValue)
-        : uraian;
+    const finalUraian = shouldApplyManualAutoTax && autoManualTaxPreview
+      ? autoManualTaxPreview.finalUraian
+      : transactionToEdit &&
+        hasSubItems &&
+        activeTaxAddonMode !== 'NONE' &&
+        activeTaxAddonMode !== 'FIXED_ADDON'
+      ? syncDppAmountInUraian(uraian, syncedDppValue)
+      : uraian;
 
     const payload = {
       tanggal,
@@ -799,6 +957,13 @@ export const TransactionModal: React.FC = () => {
 
     if (transactionToEdit) {
       updateTransaction(transactionToEdit.id, payload, { shiftSubsequentBku });
+    } else if (shouldApplyManualAutoTax && autoManualTaxPreview) {
+      addTransactionWithTaxes(payload, autoManualTaxPreview.taxRows, { shiftSubsequentBku });
+      showToast({
+        type: 'success',
+        title: 'Transaksi + Pajak Otomatis Tersimpan',
+        message: `${nomorBukti || 'Transaksi'} + ${autoManualTaxPreview.taxRows.length} baris pajak otomatis tercatat ke Buku Pajak (${manualAutoTaxStatus === 'BELUM' ? 'Belum Setor' : 'Sudah Setor'}).`,
+      });
     } else {
       addTransaction(payload, { shiftSubsequentBku });
     }
@@ -840,9 +1005,49 @@ export const TransactionModal: React.FC = () => {
         </div>
 
         {/* Form Body */}
-        <form onSubmit={handleSubmit} className="p-5 sm:p-7 space-y-6 bg-white text-slate-950">
-          {/* TEMPLATE CEPAT FORMAT DINAS 2026 (ANTI CAPEK KETIK URAIAN PANJANG) */}
+        <form onSubmit={handleSubmit} className="p-5 sm:p-7 space-y-5 bg-white text-slate-950">
+          {/* Switcher Mode Input Ringkas (3 Langkah) vs Mode Lengkap / Template Dinas */}
           {!transactionToEdit && (
+            <div className="bg-purple-950/5 border border-purple-200 rounded-2xl p-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="grid grid-cols-2 gap-1.5 flex-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInputUiMode('RINGKAS');
+                    setTemplateKategori('manual');
+                  }}
+                  className={`py-2 px-3 rounded-xl text-xs font-black transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                    isRingkasMode
+                      ? 'bg-purple-950 text-amber-300 shadow-sm ring-1 ring-amber-400'
+                      : 'bg-white text-purple-950 hover:bg-purple-50 border border-purple-200'
+                  }`}
+                >
+                  <Zap className="w-3.5 h-3.5" />
+                  <span>Input Ringkas (3 Langkah)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInputUiMode('LENGKAP')}
+                  className={`py-2 px-3 rounded-xl text-xs font-black transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                    !isRingkasMode
+                      ? 'bg-purple-950 text-amber-300 shadow-sm ring-1 ring-amber-400'
+                      : 'bg-white text-purple-950 hover:bg-purple-50 border border-purple-200'
+                  }`}
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>Mode Lengkap &amp; Template Dinas</span>
+                </button>
+              </div>
+              <span className="text-[11px] font-semibold text-purple-900 px-2 shrink-0">
+                {isRingkasMode
+                  ? 'Cepat: Jenis → Uraian → Nominal (+ Pajak Otomatis)'
+                  : 'Semua isian & 10 Template Format Dinas terbuka'}
+              </span>
+            </div>
+          )}
+
+          {/* TEMPLATE CEPAT FORMAT DINAS 2026 (Tampil di Mode Lengkap & Template Dinas) */}
+          {!transactionToEdit && !isRingkasMode && (
             <div className="bg-gradient-to-br from-amber-50 via-yellow-50/70 to-emerald-50/50 border-2 border-amber-400 rounded-2xl p-4 space-y-3 shadow-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -1405,8 +1610,8 @@ export const TransactionModal: React.FC = () => {
             </div>
           )}
 
-          {/* Banner Sinkronisasi Otomatis Kas Tunai ke Kas Umum */}
-          {!isUsingDinasTemplate && metode === 'TUNAI' && jenis === 'PENGELUARAN' && (
+          {/* Banner Sinkronisasi Otomatis Kas Tunai ke Kas Umum (Mode Lengkap / Edit) */}
+          {!isUsingDinasTemplate && !isRingkasMode && metode === 'TUNAI' && jenis === 'PENGELUARAN' && (
             <div className="bg-emerald-50 border-2 border-emerald-400/80 rounded-2xl p-4 flex items-start gap-3 shadow-xs">
               <div className="p-2 bg-emerald-600 text-white rounded-xl font-bold shrink-0 mt-0.5 shadow-xs">
                 <Check className="w-4 h-4 text-white" />
@@ -1429,8 +1634,260 @@ export const TransactionModal: React.FC = () => {
             </div>
           )}
 
-          {/* Baris 1: Metode & Jenis (hanya tampil di Mode Manual / Edit) */}
-          {!isUsingDinasTemplate && (
+          {/* MODE INPUT RINGKAS (3 LANGKAH) */}
+          {isRingkasMode && !isUsingDinasTemplate && (
+            <div className="space-y-4">
+              {/* Langkah 1: Pilih Jenis Transaksi Cepat */}
+              <div className="bg-purple-950/5 p-3.5 rounded-2xl border border-purple-200">
+                <label className="block text-xs font-black text-purple-950 uppercase tracking-wide mb-2">
+                  1. Pilih Jenis Transaksi
+                </label>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMetode('TUNAI');
+                      setJenis('PENGELUARAN');
+                      setUserTouchedNomorBukti(false);
+                      setUserTouchedJenisBiaya(false);
+                      if (uraian === 'PENARIKAN DANA DARI BANK KE KAS TUNAI') setUraian('');
+                    }}
+                    className={`py-2.5 px-2.5 text-xs font-black rounded-xl border-2 transition text-center cursor-pointer ${
+                      metode === 'TUNAI' && jenis === 'PENGELUARAN'
+                        ? 'bg-amber-400 text-purple-950 border-amber-500 shadow-sm ring-2 ring-amber-300'
+                        : 'bg-white border-purple-200 text-purple-950 hover:bg-purple-50 font-bold'
+                    }`}
+                  >
+                    Belanja Tunai
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMetode('BANK');
+                      setJenis('PENGELUARAN');
+                      setUserTouchedNomorBukti(false);
+                      setUserTouchedJenisBiaya(false);
+                      if (uraian === 'PENARIKAN DANA DARI BANK KE KAS TUNAI') setUraian('');
+                    }}
+                    className={`py-2.5 px-2.5 text-xs font-black rounded-xl border-2 transition text-center cursor-pointer ${
+                      metode === 'BANK' && jenis === 'PENGELUARAN'
+                        ? 'bg-purple-900 text-amber-300 border-purple-700 shadow-sm ring-2 ring-purple-400'
+                        : 'bg-white border-purple-200 text-purple-950 hover:bg-purple-50 font-bold'
+                    }`}
+                  >
+                    Belanja Bank
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMetode('TARIK_TUNAI');
+                      setJenis('PENERIMAAN');
+                      setJenisBiaya('');
+                      setHasSubItems(false);
+                      setUraian('PENARIKAN DANA DARI BANK KE KAS TUNAI');
+                      setUserTouchedNomorBukti(false);
+                    }}
+                    className={`py-2.5 px-2.5 text-xs font-black rounded-xl border-2 transition text-center cursor-pointer ${
+                      metode === 'TARIK_TUNAI'
+                        ? 'bg-gradient-to-r from-amber-400 to-yellow-400 text-purple-950 border-amber-500 shadow-sm ring-2 ring-amber-300'
+                        : 'bg-white border-purple-200 text-purple-950 hover:bg-purple-50 font-bold'
+                    }`}
+                  >
+                    Tarik Tunai (SP2D)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMetode('BANK');
+                      setJenis('PENERIMAAN');
+                      setJenisBiaya('');
+                      setHasSubItems(false);
+                      setUserTouchedNomorBukti(false);
+                      if (uraian === 'PENARIKAN DANA DARI BANK KE KAS TUNAI') setUraian('');
+                    }}
+                    className={`py-2.5 px-2.5 text-xs font-black rounded-xl border-2 transition text-center cursor-pointer ${
+                      metode === 'BANK' && jenis === 'PENERIMAAN'
+                        ? 'bg-emerald-600 text-white border-emerald-700 shadow-sm ring-2 ring-emerald-300'
+                        : 'bg-white border-purple-200 text-purple-950 hover:bg-purple-50 font-bold'
+                    }`}
+                  >
+                    Dana Masuk Bank
+                  </button>
+                </div>
+              </div>
+
+              {/* Langkah 2: Tanggal, Toko/Penerima, & Uraian */}
+              <div className="space-y-3 bg-white p-4 rounded-2xl border border-purple-200 shadow-2xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label className="block text-xs font-black text-purple-950 uppercase tracking-wide mb-1.5">
+                      2. Tanggal Transaksi
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        type="date"
+                        value={isoDate}
+                        onChange={(e) => handleIsoDateChange(e.target.value)}
+                        className="w-11 px-1 py-2 bg-purple-50 border-2 border-purple-900/30 rounded-xl cursor-pointer text-purple-950 font-bold hover:bg-purple-100 transition"
+                        title="Pilih tanggal dari kalender"
+                      />
+                      <input
+                        type="text"
+                        value={tanggal}
+                        onChange={(e) => handleTextDateChange(e.target.value)}
+                        placeholder={`Contoh: 15/08/${currentMonthInfo.year}`}
+                        className="w-full text-sm font-black text-slate-950 bg-white border-2 border-purple-900/40 rounded-xl px-3 py-2 focus:border-amber-500 focus:ring-2 focus:ring-amber-400 focus:outline-hidden font-mono placeholder:text-slate-400"
+                        required
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const d = formatToIndonesianDate(`01 ${currentMonthInfo.month} ${currentMonthInfo.year}`);
+                          setTanggal(d);
+                          setIsoDate(indonesianDateToIso(d));
+                          syncKwWithDate(d);
+                        }}
+                        className="text-[10.5px] font-bold text-purple-900 bg-purple-100 hover:bg-amber-300 px-2 py-0.5 rounded-md cursor-pointer"
+                      >
+                        Awal Bulan
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const d = formatToIndonesianDate(`15 ${currentMonthInfo.month} ${currentMonthInfo.year}`);
+                          setTanggal(d);
+                          setIsoDate(indonesianDateToIso(d));
+                          syncKwWithDate(d);
+                        }}
+                        className="text-[10.5px] font-bold text-purple-900 bg-purple-100 hover:bg-amber-300 px-2 py-0.5 rounded-md cursor-pointer"
+                      >
+                        Tengah Bulan
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const { slashDate, isoDate: defaultIso } = getDefaultDateForRunningMonth();
+                          setTanggal(slashDate);
+                          setIsoDate(defaultIso);
+                          syncKwWithDate(slashDate);
+                        }}
+                        className="text-[10.5px] font-black text-purple-950 bg-amber-300 hover:bg-amber-400 px-2 py-0.5 rounded-md cursor-pointer"
+                      >
+                        Hari Ini
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-black text-purple-950 uppercase tracking-wide mb-1.5">
+                      Nama Toko / Penerima (Opsional)
+                    </label>
+                    <input
+                      type="text"
+                      list="historical-penerima-list"
+                      value={penerima}
+                      onChange={(e) => setPenerima(e.target.value)}
+                      placeholder="Contoh: Toko Sinar Jaya / Tukang Ahmad"
+                      className="w-full text-sm font-bold text-slate-950 bg-white border-2 border-purple-900/40 rounded-xl px-3.5 py-2 focus:border-amber-500 focus:ring-2 focus:ring-amber-400 focus:outline-hidden placeholder:text-slate-400"
+                    />
+                    {history.uniquePenerima.length > 0 && !penerima && (
+                      <div className="flex flex-wrap items-center gap-1 mt-1.5">
+                        {history.uniquePenerima.slice(0, 3).map((pastPenerima, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => setPenerima(pastPenerima)}
+                            className="text-[10.5px] font-bold text-purple-900 bg-purple-100 hover:bg-amber-300 px-2 py-0.5 rounded-md border border-purple-200 cursor-pointer truncate max-w-[140px]"
+                          >
+                            {pastPenerima}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label className="block text-xs font-black text-purple-950 uppercase tracking-wide">
+                      Uraian Transaksi
+                    </label>
+                    {history.uniqueUraian.length > 0 && (
+                      <span className="text-[11px] font-bold text-amber-600 flex items-center gap-1">
+                        <Sparkles className="w-3 h-3" />
+                        Auto-fill riwayat ({history.uniqueUraian.length})
+                      </span>
+                    )}
+                  </div>
+                  <input
+                    type="text"
+                    list="historical-uraian-list"
+                    value={uraian}
+                    onChange={(e) => handleUraianChange(e.target.value)}
+                    placeholder={
+                      hasSubItems
+                        ? 'Otomatis terisi dari Rincian Barang & Toko...'
+                        : 'Contoh: Belanja Semen & Kayu / Konsumsi Rapat / Upah Tukang'
+                    }
+                    className="w-full text-sm font-bold text-slate-950 bg-white border-2 border-purple-900/40 rounded-xl px-3.5 py-2.5 focus:border-amber-500 focus:ring-2 focus:ring-amber-400 focus:outline-hidden placeholder:text-slate-400"
+                    required
+                  />
+                  {history.uniqueUraian.length > 0 && !uraian && (
+                    <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                      {history.uniqueUraian.slice(0, 3).map((pastUraian, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => handleUraianChange(pastUraian)}
+                          className="text-[11px] font-bold text-purple-950 bg-amber-100 hover:bg-amber-300 px-2.5 py-0.5 rounded-lg border border-amber-300 cursor-pointer truncate max-w-xs"
+                        >
+                          {pastUraian}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Deteksi Cerdas di Belakang Layar (1-baris ringkas) */}
+                {smartManualMeta && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-purple-50 border border-purple-200 text-[11px]">
+                    <div className="flex items-center gap-1.5 text-purple-950 font-semibold">
+                      <Sparkles className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                      <span>
+                        Deteksi Otomatis: No. Bukti <strong className="font-mono">{nomorBukti}</strong>
+                        {jenis === 'PENGELUARAN' && metode !== 'TARIK_TUNAI' && (
+                          <> • Jenis Biaya <strong>{jenisBiaya}</strong></>
+                        )}
+                      </span>
+                    </div>
+                    {smartManualMeta.reasonLabel && !autoManualTaxPreview?.eligible && (
+                      <span className="font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded-md border border-emerald-300">
+                        {smartManualMeta.reasonLabel}
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {autoFillNotice && (
+                  <div className="p-2 bg-amber-50 border border-amber-300 rounded-xl flex items-center justify-between gap-2 text-xs text-amber-950">
+                    <span>{autoFillNotice}</span>
+                    <button
+                      type="button"
+                      onClick={() => setAutoFillNotice(null)}
+                      className="text-[11px] font-bold text-purple-900 px-2 py-0.5 hover:bg-purple-100 rounded cursor-pointer"
+                    >
+                      Tutup
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* MODE LENGKAP / EDIT: Baris 1 Metode & Jenis */}
+          {!isUsingDinasTemplate && !isRingkasMode && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-purple-950/5 p-4 rounded-2xl border border-purple-200">
             <div>
               <label className="block text-xs font-black text-purple-950 uppercase tracking-wide mb-2">
@@ -1520,7 +1977,8 @@ export const TransactionModal: React.FC = () => {
           </div>
           )}
 
-          {/* Baris 2: Tanggal & No Bukti */}
+          {/* MODE LENGKAP / EDIT / TEMPLATE DINAS: Baris 2 Tanggal & No Bukti */}
+          {!isRingkasMode && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-black text-purple-950 uppercase tracking-wide mb-1.5 flex items-center justify-between">
@@ -1624,6 +2082,7 @@ export const TransactionModal: React.FC = () => {
                   onChange={(e) => {
                     const val = e.target.value;
                     setNomorBukti(val);
+                    setUserTouchedNomorBukti(true);
                     const parsed = parseBkuNumber(val);
                     if (parsed) {
                       const isUsed = transactions.some(
@@ -1648,7 +2107,10 @@ export const TransactionModal: React.FC = () => {
                 />
                 <button
                   type="button"
-                  onClick={() => setNomorBukti(getNextKwSuggestion())}
+                  onClick={() => {
+                    setNomorBukti(getNextKwSuggestion());
+                    setUserTouchedNomorBukti(true);
+                  }}
                   className="shrink-0 text-xs font-black text-purple-950 bg-amber-400 hover:bg-amber-300 border border-amber-500 px-3.5 py-2.5 rounded-xl transition shadow-xs cursor-pointer flex items-center gap-1"
                   title="Gunakan nomor urut kwitansi berjalan terakhir + 1"
                 >
@@ -1662,7 +2124,10 @@ export const TransactionModal: React.FC = () => {
                   <button
                     key={fmt}
                     type="button"
-                    onClick={() => setNomorBukti(fmt)}
+                    onClick={() => {
+                      setNomorBukti(fmt);
+                      setUserTouchedNomorBukti(true);
+                    }}
                     className="text-[10px] font-mono font-bold text-purple-900 bg-purple-100 hover:bg-amber-300 hover:text-purple-950 px-2 py-0.5 rounded border border-purple-200 transition cursor-pointer"
                   >
                     {fmt}
@@ -1698,9 +2163,10 @@ export const TransactionModal: React.FC = () => {
               </div>
             </div>
           </div>
+          )}
 
-          {/* Baris 3: Uraian Transaksi (Hanya di Mode Manual / Edit) */}
-          {!isUsingDinasTemplate && (
+          {/* MODE LENGKAP / EDIT: Baris 3 Uraian Transaksi & Penerima */}
+          {!isUsingDinasTemplate && !isRingkasMode && (
           <>
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
@@ -1759,6 +2225,14 @@ export const TransactionModal: React.FC = () => {
               required
             />
 
+            {/* Deteksi Cerdas di Mode Lengkap (saat transaksi baru) */}
+            {!transactionToEdit && smartManualMeta?.reasonLabel && !autoManualTaxPreview?.eligible && (
+              <div className="mt-2 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-300 text-[11px] text-emerald-900 font-semibold flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span>{smartManualMeta.reasonLabel}</span>
+              </div>
+            )}
+
             {/* Saran 1-Klik ke Template Dinas jika sudah isi Rincian Nota di Mode Manual */}
             {!transactionToEdit &&
               jenis === 'PENGELUARAN' &&
@@ -1807,7 +2281,10 @@ export const TransactionModal: React.FC = () => {
                     <button
                       key={kat}
                       type="button"
-                      onClick={() => setJenisBiaya(kat)}
+                      onClick={() => {
+                        setJenisBiaya(kat);
+                        setUserTouchedJenisBiaya(true);
+                      }}
                       className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer border ${
                         jenisBiaya === kat
                           ? 'bg-amber-400 text-purple-950 border-amber-500 shadow-xs font-black ring-1 ring-amber-400'
@@ -1820,7 +2297,10 @@ export const TransactionModal: React.FC = () => {
                   <input
                     type="text"
                     value={jenisBiaya}
-                    onChange={(e) => setJenisBiaya(e.target.value)}
+                    onChange={(e) => {
+                      setJenisBiaya(e.target.value);
+                      setUserTouchedJenisBiaya(true);
+                    }}
                     placeholder="Atau ketik jenis biaya..."
                     className="flex-1 min-w-[140px] text-xs font-bold text-slate-950 bg-white border border-purple-300 rounded-xl px-3 py-1.5 focus:border-amber-500 focus:outline-hidden"
                   />
@@ -1931,6 +2411,7 @@ export const TransactionModal: React.FC = () => {
           {(!isUsingDinasTemplate ||
             (templateKategori !== 'upah_harian' && templateKategori !== 'upah_tukang_periode')) && (
           <div className="space-y-3">
+            {!isRingkasMode ? (
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="block text-xs font-black text-purple-950 uppercase tracking-wide">
                 Format Input Belanja
@@ -1967,6 +2448,30 @@ export const TransactionModal: React.FC = () => {
                 </button>
               </div>
             </div>
+            ) : (
+            <div className="flex items-center justify-between gap-2">
+              <label className="block text-xs font-black text-purple-950 uppercase tracking-wide">
+                3. Nominal Transaksi
+              </label>
+              {metode !== 'TARIK_TUNAI' && jenis === 'PENGELUARAN' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (hasSubItems) {
+                      setHasSubItems(false);
+                    } else {
+                      setHasSubItems(true);
+                      if (subItems.length === 0) handleAddSubItem();
+                    }
+                  }}
+                  className="text-[11px] font-bold text-purple-800 hover:text-purple-950 bg-purple-100 hover:bg-amber-200 px-2.5 py-1 rounded-lg border border-purple-200 cursor-pointer flex items-center gap-1"
+                >
+                  <Calculator className="w-3 h-3" />
+                  <span>{hasSubItems ? 'Kembali ke Nominal Langsung' : '+ Tambah Rincian Barang'}</span>
+                </button>
+              )}
+            </div>
+            )}
 
             {hasSubItems ? (
               <div className="bg-purple-950/5 p-4 sm:p-5 rounded-2xl border-2 border-purple-300/80 space-y-3">
@@ -2180,15 +2685,17 @@ export const TransactionModal: React.FC = () => {
               </div>
             ) : (
               <div className="bg-purple-950/5 p-4 rounded-2xl border-2 border-purple-200">
-                <label className="block text-xs font-black text-purple-950 uppercase tracking-wide mb-1.5">
-                  {isUsingDinasTemplate &&
-                  (templateKategori === 'konsumsi_rapat' ||
-                    templateKategori === 'belanja_material_pajak')
-                    ? tplNominalMode === 'DPP'
-                      ? 'Nominal Harga Dasar / DPP Belum Termasuk Pajak (Rp)'
-                      : 'Nominal Total Nota Bruto Sudah Termasuk Pajak (Rp)'
-                    : 'Nominal Transaksi (Rp)'}
-                </label>
+                {!isRingkasMode && (
+                  <label className="block text-xs font-black text-purple-950 uppercase tracking-wide mb-1.5">
+                    {isUsingDinasTemplate &&
+                    (templateKategori === 'konsumsi_rapat' ||
+                      templateKategori === 'belanja_material_pajak')
+                      ? tplNominalMode === 'DPP'
+                        ? 'Nominal Harga Dasar / DPP Belum Termasuk Pajak (Rp)'
+                        : 'Nominal Total Nota Bruto Sudah Termasuk Pajak (Rp)'
+                      : 'Nominal Transaksi (Rp)'}
+                  </label>
+                )}
                 <div className="relative">
                   <span className="absolute inset-y-0 left-0 flex items-center pl-3.5 text-purple-950 font-black text-sm">
                     Rp
@@ -2203,6 +2710,282 @@ export const TransactionModal: React.FC = () => {
                     required
                   />
                 </div>
+              </div>
+            )}
+
+            {/* IDE 2: Pajak Otomatis 1-Klik di Input Manual (> Rp2 Juta / Konsumsi / Jasa) */}
+            {!transactionToEdit && !isUsingDinasTemplate && autoManualTaxPreview?.eligible && (
+              <div className="bg-gradient-to-br from-emerald-50 via-amber-50/70 to-white border-2 border-emerald-400 rounded-2xl p-4 space-y-3 shadow-xs">
+                <div className="flex items-start justify-between gap-3">
+                  <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={manualAutoTaxEnabled}
+                      onChange={(e) => setManualAutoTaxEnabled(e.target.checked)}
+                      className="w-4 h-4 mt-0.5 text-emerald-700 border-emerald-500 rounded focus:ring-emerald-500"
+                    />
+                    <div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+                        <span className="text-xs sm:text-sm font-black text-emerald-950">
+                          Hitung &amp; Catat Pajak Otomatis ke Buku Pajak
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-emerald-900 font-semibold mt-0.5">
+                        {autoManualTaxPreview.reasonLabel}
+                      </p>
+                    </div>
+                  </label>
+                </div>
+
+                {manualAutoTaxEnabled && (
+                  <div className="space-y-2.5 pt-2 border-t border-emerald-200">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {autoManualTaxPreview.supportsBrutoVsDpp && (
+                        <div>
+                          <span className="block text-[10.5px] font-black text-purple-950 uppercase mb-1">
+                            Cara Hitung Nominal di Atas:
+                          </span>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setManualAutoTaxMode('BRUTO')}
+                              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-black border cursor-pointer transition ${
+                                manualAutoTaxMode === 'BRUTO'
+                                  ? 'bg-purple-950 text-amber-300 border-purple-950'
+                                  : 'bg-white text-slate-700 border-purple-200 hover:bg-purple-50'
+                              }`}
+                            >
+                              Sudah Termasuk Pajak
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setManualAutoTaxMode('DPP')}
+                              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-black border cursor-pointer transition ${
+                                manualAutoTaxMode === 'DPP'
+                                  ? 'bg-purple-950 text-amber-300 border-purple-950'
+                                  : 'bg-white text-slate-700 border-purple-200 hover:bg-purple-50'
+                              }`}
+                            >
+                              Tambah Pajak di Atasnya
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      <div>
+                        <span className="block text-[10.5px] font-black text-purple-950 uppercase mb-1">
+                          Status Setor Pajak Saat Ini:
+                        </span>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setManualAutoTaxStatus('BELUM')}
+                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-black border cursor-pointer transition ${
+                              manualAutoTaxStatus === 'BELUM'
+                                ? 'bg-amber-400 text-purple-950 border-amber-500'
+                                : 'bg-white text-slate-700 border-purple-200 hover:bg-purple-50'
+                            }`}
+                          >
+                            Belum Setor (Aman)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setManualAutoTaxStatus('SUDAH')}
+                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-black border cursor-pointer transition ${
+                              manualAutoTaxStatus === 'SUDAH'
+                                ? 'bg-emerald-600 text-white border-emerald-700'
+                                : 'bg-white text-slate-700 border-purple-200 hover:bg-purple-50'
+                            }`}
+                          >
+                            Sudah Setor Langsung
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="bg-[#1b052b] text-white rounded-xl p-3 space-y-1.5 text-[11px]">
+                      <div className="flex items-center justify-between text-amber-300 font-black">
+                        <span>
+                          DPP: {formatRupiah(autoManualTaxPreview.dpp)} • Pengeluaran BKU:
+                        </span>
+                        <span className="font-mono text-xs sm:text-sm">
+                          {formatRupiah(autoManualTaxPreview.finalPengeluaran)}
+                        </span>
+                      </div>
+                      <div className="space-y-1 pl-2.5 border-l-2 border-amber-400/60 text-purple-100">
+                        {autoManualTaxPreview.taxRows.map((tr, i) => (
+                          <div key={i} className="flex items-center justify-between gap-2">
+                            <span className="truncate">
+                              {tr.jenisPajak} ({tr.penerimaan > 0 ? 'Pungut' : 'Setor'})
+                              {tr.statusSetor === 'BELUM' && ' • Belum setor'}
+                            </span>
+                            <span className="font-mono font-bold text-emerald-300 shrink-0">
+                              {tr.penerimaan > 0
+                                ? `+${formatRupiah(tr.penerimaan)}`
+                                : `-${formatRupiah(tr.pengeluaran)}`}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Accordion Detail Tambahan (Opsional) khusus Mode Input Ringkas */}
+            {isRingkasMode && (
+              <div className="border border-purple-200 rounded-2xl overflow-hidden bg-slate-50/70">
+                <button
+                  type="button"
+                  onClick={() => setShowAdvancedDetails((prev) => !prev)}
+                  className="w-full px-4 py-2.5 flex items-center justify-between gap-2 text-left hover:bg-purple-50/80 transition cursor-pointer"
+                >
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="font-black text-purple-950">
+                      Detail Tambahan (Opsional)
+                    </span>
+                    <span className="text-[11px] font-semibold text-slate-600">
+                      No. Bukti: <strong className="font-mono text-purple-900">{nomorBukti}</strong>
+                      {jenis === 'PENGELUARAN' && metode !== 'TARIK_TUNAI' && (
+                        <> • Jenis Biaya: <strong className="text-purple-900">{jenisBiaya}</strong></>
+                      )}
+                      {shiftSubsequentBku && ' • Sisip KW (+1)'}
+                    </span>
+                  </div>
+                  {showAdvancedDetails ? (
+                    <ChevronUp className="w-4 h-4 text-purple-900 shrink-0" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4 text-purple-900 shrink-0" />
+                  )}
+                </button>
+
+                {showAdvancedDetails && (
+                  <div className="p-4 pt-2 border-t border-purple-200 bg-white space-y-4">
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label className="block text-xs font-black text-purple-950 uppercase tracking-wide">
+                          Nomor Bukti (KWITANSI / SP2D / NT)
+                        </label>
+                        <div className="flex items-center gap-2.5">
+                          <button
+                            type="button"
+                            onClick={handleRecommendKwFromDate}
+                            className="text-[11px] font-bold text-purple-800 hover:underline flex items-center gap-1 cursor-pointer"
+                          >
+                            <Sparkles className="w-3 h-3 text-amber-500" />
+                            <span>KW dr Tanggal</span>
+                          </button>
+                          <span className="text-slate-300">|</span>
+                          <button
+                            type="button"
+                            onClick={handleRecommendDateFromKw}
+                            className="text-[11px] font-bold text-amber-700 hover:underline flex items-center gap-1 cursor-pointer"
+                          >
+                            <Calendar className="w-3 h-3 text-amber-600" />
+                            <span>Tanggal dr KW</span>
+                          </button>
+                        </div>
+                      </div>
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={nomorBukti}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setNomorBukti(val);
+                            setUserTouchedNomorBukti(true);
+                            const parsed = parseBkuNumber(val);
+                            if (parsed) {
+                              const isUsed = transactions.some(
+                                (t) =>
+                                  t.id !== transactionToEdit?.id &&
+                                  parseBkuNumber(t.nomorBukti || '')?.num === parsed.num
+                              );
+                              if (isUsed) {
+                                setShiftSubsequentBku(true);
+                                setBkuSuggestionNotice(
+                                  `💡 Nomor ${val} sudah dipakai oleh transaksi lain. Auto-Geser aktif: nomor ${val} dan kuitansi setelahnya otomatis digeser naik (+1) saat disimpan.`
+                                );
+                              } else {
+                                setBkuSuggestionNotice(null);
+                              }
+                            } else {
+                              setBkuSuggestionNotice(null);
+                            }
+                          }}
+                          placeholder="Contoh: KW-001, NT-08-001, SP2D-001"
+                          className="w-full text-sm font-black text-slate-950 bg-white border-2 border-purple-900/40 rounded-xl px-3 py-2 font-mono focus:border-amber-500 focus:outline-hidden"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setNomorBukti(getNextKwSuggestion());
+                            setUserTouchedNomorBukti(true);
+                          }}
+                          className="shrink-0 text-xs font-black text-purple-950 bg-amber-400 hover:bg-amber-300 border border-amber-500 px-3 py-2 rounded-xl cursor-pointer flex items-center gap-1"
+                        >
+                          <Sparkles className="w-3.5 h-3.5" />
+                          <span>Auto KW</span>
+                        </button>
+                      </div>
+                      {bkuSuggestionNotice && (
+                        <div className="mt-1.5 p-1.5 bg-purple-50 border border-purple-200 rounded-lg text-[11px] text-purple-900">
+                          {bkuSuggestionNotice}
+                        </div>
+                      )}
+                      <label className="mt-2 p-2 bg-amber-50/90 border border-amber-300 rounded-xl flex items-start gap-2 cursor-pointer select-none text-xs">
+                        <input
+                          type="checkbox"
+                          checked={shiftSubsequentBku}
+                          onChange={(e) => setShiftSubsequentBku(e.target.checked)}
+                          className="w-4 h-4 mt-0.5 text-purple-900 border-slate-400 rounded"
+                        />
+                        <span className="font-bold text-purple-950">
+                          Sisipkan nomor KW ini &amp; otomatis geser nomor setelahnya (+1)
+                        </span>
+                      </label>
+                    </div>
+
+                    {jenis === 'PENGELUARAN' && metode !== 'TARIK_TUNAI' && (
+                      <div className="bg-purple-50/60 p-3 rounded-2xl border border-purple-200">
+                        <label className="block text-xs font-black text-purple-950 uppercase tracking-wide mb-1.5">
+                          Jenis Biaya (Kolom 8 Buku Kas Umum)
+                        </label>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {['Bahan', 'Upah', 'Alat', 'Operasional'].map((kat) => (
+                            <button
+                              key={kat}
+                              type="button"
+                              onClick={() => {
+                                setJenisBiaya(kat);
+                                setUserTouchedJenisBiaya(true);
+                              }}
+                              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer border ${
+                                jenisBiaya === kat
+                                  ? 'bg-amber-400 text-purple-950 border-amber-500 font-black'
+                                  : 'bg-white text-purple-900 border-purple-200 hover:bg-purple-100'
+                              }`}
+                            >
+                              {kat}
+                            </button>
+                          ))}
+                          <input
+                            type="text"
+                            value={jenisBiaya}
+                            onChange={(e) => {
+                              setJenisBiaya(e.target.value);
+                              setUserTouchedJenisBiaya(true);
+                            }}
+                            placeholder="Atau ketik jenis biaya..."
+                            className="flex-1 min-w-[140px] text-xs font-bold text-slate-950 bg-white border border-purple-300 rounded-xl px-3 py-1.5 focus:border-amber-500 focus:outline-hidden"
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>

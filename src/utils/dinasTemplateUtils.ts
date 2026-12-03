@@ -1500,4 +1500,479 @@ export function syncDppAmountInUraian(uraian: string, newDpp: number): string {
   return uraian.replace(/(\(DPP\s+)Rp\s*[\d.]+/i, `$1${formatRpDot(newDpp)}`);
 }
 
+export type SmartManualCategoryKind =
+  | 'MATERIAL_PPN'
+  | 'KONSUMSI_PBJT'
+  | 'JASA_PPH4'
+  | 'UPAH'
+  | 'SIPLAH'
+  | 'PASIR_BATU_BEBAS'
+  | 'NOTA_KECIL'
+  | 'NON_PENGELUARAN';
+
+export function inferSmartManualMeta(params: {
+  uraian: string;
+  nominal: number;
+  metode: TransactionMetode;
+  jenis: TransactionJenis;
+  subItems?: SubItem[];
+}): {
+  suggestedJenisBiaya: 'Bahan' | 'Upah' | 'Alat' | 'Operasional';
+  categoryKind: SmartManualCategoryKind;
+  reasonLabel: string;
+  taxableNominal: number;
+  suggestedPrefix: 'KW' | 'NT' | 'SPL' | 'TF' | 'SP2D' | 'BKT';
+} {
+  const { uraian, nominal, metode, jenis, subItems } = params;
+  const uLower = (uraian || '').toLowerCase();
+
+  // 1. Jenis Biaya otomatis dari kata kunci uraian / item nota
+  const combinedText = `${uLower} ${(subItems || []).map((s) => s.nama || '').join(' ').toLowerCase()}`;
+  let suggestedJenisBiaya: 'Bahan' | 'Upah' | 'Alat' | 'Operasional' = 'Bahan';
+  if (/\b(?:upah|tukang|pekerja|mandor|ongkos\s+kerja|panjar\s+upah)\b/i.test(combinedText)) {
+    suggestedJenisBiaya = 'Upah';
+  } else if (
+    /\b(?:peralatan|alat\s+kerja|cangkul|sekop|ember|gerobak|palu|gergaji|tangga|bor|mesin\s+potong|meteran|waterpass|cetok)\b/i.test(
+      combinedText
+    )
+  ) {
+    suggestedJenisBiaya = 'Alat';
+  } else if (
+    /\b(?:konsumsi|rapat|snack|makan|minum|katering|atk|kertas|fotokopi|jilid|penjilidan|cetak|spanduk|perencana|pengawas|konsultan|fasilitator|transport|listrik|internet|operasional)\b/i.test(
+      combinedText
+    )
+  ) {
+    suggestedJenisBiaya = 'Operasional';
+  }
+
+  // 2. Prefix nomor bukti otomatis
+  let suggestedPrefix: 'KW' | 'NT' | 'SPL' | 'TF' | 'SP2D' | 'BKT' = 'KW';
+  if (metode === 'TARIK_TUNAI') {
+    suggestedPrefix = 'SP2D';
+  } else if (metode === 'BANK' && jenis === 'PENERIMAAN') {
+    suggestedPrefix = 'TF';
+  } else if (metode === 'TUNAI' && jenis === 'PENERIMAAN') {
+    suggestedPrefix = 'BKT';
+  } else if (uLower.includes('siplah')) {
+    suggestedPrefix = 'SPL';
+  } else if (nominal > 0 && nominal <= 2_000_000) {
+    suggestedPrefix = 'NT';
+  }
+
+  if (jenis !== 'PENGELUARAN' || metode === 'TARIK_TUNAI') {
+    return {
+      suggestedJenisBiaya,
+      categoryKind: 'NON_PENGELUARAN',
+      reasonLabel: '',
+      taxableNominal: 0,
+      suggestedPrefix,
+    };
+  }
+
+  // 3. Deteksi kategori pajak otomatis
+  if (uLower.includes('siplah')) {
+    return {
+      suggestedJenisBiaya,
+      categoryKind: 'SIPLAH',
+      reasonLabel: 'Belanja via SIPLah — bebas pungut pajak oleh sekolah',
+      taxableNominal: 0,
+      suggestedPrefix,
+    };
+  }
+
+  if (/\b(?:konsumsi|snack|makan|minum|katering|nasi\s+kotak)\b/i.test(uLower)) {
+    return {
+      suggestedJenisBiaya: 'Operasional',
+      categoryKind: 'KONSUMSI_PBJT',
+      reasonLabel: 'Konsumsi / Rapat — otomatis dikenakan PBJT 10%',
+      taxableNominal: nominal,
+      suggestedPrefix,
+    };
+  }
+
+  if (/\b(?:perencana|pengawas|konsultan)\b/i.test(uLower)) {
+    return {
+      suggestedJenisBiaya: 'Operasional',
+      categoryKind: 'JASA_PPH4',
+      reasonLabel: 'Jasa Konstruksi — otomatis dikenakan PPh 4 ayat (2) 3,5%',
+      taxableNominal: nominal,
+      suggestedPrefix,
+    };
+  }
+
+  if (suggestedJenisBiaya === 'Upah') {
+    return {
+      suggestedJenisBiaya: 'Upah',
+      categoryKind: 'UPAH',
+      reasonLabel: 'Upah tukang/pekerja — tidak otomatis kena PPN/PPh 22',
+      taxableNominal: 0,
+      suggestedPrefix,
+    };
+  }
+
+  // Cek pengecualian pasir & batu lokal
+  let taxableNominal = nominal;
+  if (subItems && subItems.length > 0) {
+    let taxableSum = 0;
+    let hasTaxableItem = false;
+    subItems.forEach((sub) => {
+      const isExempt = isPasirOrBatuItem(sub.nama || '') || /upah|tukang|ongkos/i.test(sub.nama || '');
+      if (!isExempt) {
+        hasTaxableItem = true;
+        taxableSum += sub.subtotal || 0;
+      }
+    });
+    if (!hasTaxableItem) {
+      return {
+        suggestedJenisBiaya,
+        categoryKind: 'PASIR_BATU_BEBAS',
+        reasonLabel: 'Pasir / batu lokal murni — bebas PPN & PPh 22',
+        taxableNominal: 0,
+        suggestedPrefix,
+      };
+    }
+    taxableNominal = taxableSum;
+  } else {
+    const hasTaxableKeyword =
+      /\b(?:kayu|toko|material\s+toko|semen|besi|cat|seng|keramik|pipa|triplek|spanduk|atk|papan|baut|paku|kabel|lampu|kaca|pintu)\b/i.test(
+        uLower
+      );
+    if (isPasirOrBatuItem(uraian) && !hasTaxableKeyword) {
+      return {
+        suggestedJenisBiaya,
+        categoryKind: 'PASIR_BATU_BEBAS',
+        reasonLabel: 'Pasir / batu lokal — bebas PPN & PPh 22',
+        taxableNominal: 0,
+        suggestedPrefix,
+      };
+    }
+  }
+
+  if (nominal > 0 && taxableNominal <= 2_000_000) {
+    return {
+      suggestedJenisBiaya,
+      categoryKind: 'NOTA_KECIL',
+      reasonLabel: 'Belanja s.d. Rp2.000.000 — otomatis bebas PPN & PPh 22',
+      taxableNominal: 0,
+      suggestedPrefix,
+    };
+  }
+
+  if (taxableNominal > 2_000_000) {
+    return {
+      suggestedJenisBiaya,
+      categoryKind: 'MATERIAL_PPN',
+      reasonLabel: 'Belanja > Rp2.000.000 — otomatis terdeteksi PPN 11% & PPh 22 (1,5%)',
+      taxableNominal,
+      suggestedPrefix,
+    };
+  }
+
+  return {
+    suggestedJenisBiaya,
+    categoryKind: 'NOTA_KECIL',
+    reasonLabel: '',
+    taxableNominal: 0,
+    suggestedPrefix,
+  };
+}
+
+export interface AutoManualTaxResult {
+  eligible: boolean;
+  categoryKind: SmartManualCategoryKind;
+  reasonLabel: string;
+  supportsBrutoVsDpp: boolean;
+  finalPengeluaran: number;
+  dpp: number;
+  ppnOrPbjtAdded: number;
+  finalUraian: string;
+  taxRows: Omit<PajakRowItem, 'id'>[];
+}
+
+export function buildAutoTaxProposalForManualTx(
+  params: {
+    tanggal: string;
+    uraian: string;
+    penerima: string;
+    nomorBukti: string;
+    metode: TransactionMetode;
+    jenis: TransactionJenis;
+    nominalInput: number;
+    taxNominalMode: 'BRUTO' | 'DPP';
+    statusSetor?: 'BELUM' | 'SUDAH';
+    subItems?: SubItem[];
+  },
+  transactions: Transaction[],
+  pajakRows: PajakRowItem[]
+): AutoManualTaxResult {
+  const {
+    tanggal,
+    uraian,
+    penerima,
+    nomorBukti,
+    metode,
+    jenis,
+    nominalInput,
+    taxNominalMode,
+    statusSetor = 'BELUM',
+    subItems,
+  } = params;
+
+  const tglFull = formatToSlashDate(tanggal || '01/08/2026');
+  const meta = inferSmartManualMeta({
+    uraian,
+    nominal: nominalInput,
+    metode,
+    jenis,
+    subItems,
+  });
+
+  if (nominalInput <= 0 || jenis !== 'PENGELUARAN' || metode === 'TARIK_TUNAI') {
+    return {
+      eligible: false,
+      categoryKind: meta.categoryKind,
+      reasonLabel: meta.reasonLabel,
+      supportsBrutoVsDpp: false,
+      finalPengeluaran: nominalInput,
+      dpp: nominalInput,
+      ppnOrPbjtAdded: 0,
+      finalUraian: uraian,
+      taxRows: [],
+    };
+  }
+
+  const metodeSumber: 'BANK' | 'TUNAI' = metode === 'BANK' ? 'BANK' : 'TUNAI';
+  const isSudahSetor = statusSetor === 'SUDAH';
+  const cleanItemDesc = (uraian || 'belanja')
+    .replace(/\s*\((?:DPP|tidak dipungut pajak oleh sekolah)[^)]*\)\s*$/i, '')
+    .trim();
+  const tokoSuffix =
+    penerima.trim() && !cleanItemDesc.toLowerCase().includes(penerima.trim().toLowerCase())
+      ? ` - ${penerima.trim()}`
+      : '';
+  const noBuktiClean = nomorBukti || 'KW-001';
+
+  if (meta.categoryKind === 'KONSUMSI_PBJT') {
+    const isDpp = taxNominalMode === 'DPP';
+    const dpp = isDpp ? nominalInput : Math.round((nominalInput * 100) / 110);
+    const pbjt = isDpp ? Math.round(dpp * 0.1) : Math.max(0, nominalInput - dpp);
+    const finalPengeluaran = isDpp ? nominalInput + pbjt : nominalInput;
+    const taxRows: Omit<PajakRowItem, 'id'>[] = [
+      {
+        tanggal: tglFull,
+        nomorBukti: noBuktiClean,
+        uraian: `Pungutan pajak daerah (PBJT makanan dan minuman 10%) atas ${cleanItemDesc}${tokoSuffix}`,
+        penerimaan: pbjt,
+        pengeluaran: 0,
+        isTaxRow: true,
+        jenisPajak: 'Pajak Daerah',
+        jenisBuktiPajak: 'Bukti Pungut',
+        nomorBuktiPajak: getNextTaxDocNumber('PBJT', tglFull, pajakRows),
+        statusSetor,
+        keteranganSetor: isSudahSetor ? undefined : 'Belum setor',
+        metodeSumber,
+      },
+    ];
+    if (isSudahSetor) {
+      taxRows.push({
+        tanggal: tglFull,
+        nomorBukti: getNextDinasBuktiNumber('BPD', tglFull, transactions, pajakRows, 0),
+        uraian: `Setor pajak daerah (PBJT) atas ${cleanItemDesc}${tokoSuffix}`,
+        penerimaan: 0,
+        pengeluaran: pbjt,
+        isTaxRow: true,
+        jenisPajak: 'Pajak Daerah',
+        jenisBuktiPajak: 'NTPD',
+        nomorBuktiPajak: '-',
+        statusSetor: 'SUDAH',
+        metodeSumber,
+      });
+    }
+    const finalUraian = /\(DPP/i.test(uraian)
+      ? syncDppAmountInUraian(uraian, dpp)
+      : `${cleanItemDesc}${tokoSuffix} (DPP ${formatRpDot(dpp)} + PBJT 10%)`;
+
+    return {
+      eligible: true,
+      categoryKind: 'KONSUMSI_PBJT',
+      reasonLabel: meta.reasonLabel,
+      supportsBrutoVsDpp: true,
+      finalPengeluaran,
+      dpp,
+      ppnOrPbjtAdded: isDpp ? pbjt : 0,
+      finalUraian,
+      taxRows,
+    };
+  }
+
+  if (meta.categoryKind === 'JASA_PPH4') {
+    const dpp = nominalInput;
+    const pph4 = Math.round(dpp * 0.035);
+    const taxRows: Omit<PajakRowItem, 'id'>[] = [
+      {
+        tanggal: tglFull,
+        nomorBukti: noBuktiClean,
+        uraian: `Potongan PPh 4 ayat (2) ${cleanItemDesc}${tokoSuffix}`,
+        penerimaan: pph4,
+        pengeluaran: 0,
+        isTaxRow: true,
+        jenisPajak: 'PPH 4',
+        jenisBuktiPajak: 'Bukti Potong',
+        nomorBuktiPajak: getNextTaxDocNumber('BPU', tglFull, pajakRows),
+        statusSetor,
+        keteranganSetor: isSudahSetor ? undefined : 'Belum setor',
+        metodeSumber,
+      },
+    ];
+    if (isSudahSetor) {
+      taxRows.push({
+        tanggal: tglFull,
+        nomorBukti: getNextDinasBuktiNumber('BPN', tglFull, transactions, pajakRows, 0),
+        uraian: `Setor PPh 4 ayat (2) ${cleanItemDesc}${tokoSuffix}`,
+        penerimaan: 0,
+        pengeluaran: pph4,
+        isTaxRow: true,
+        jenisPajak: 'PPH 4',
+        jenisBuktiPajak: 'NTPN',
+        nomorBuktiPajak: '-',
+        statusSetor: 'SUDAH',
+        metodeSumber,
+      });
+    }
+    const finalUraian = /\(DPP/i.test(uraian)
+      ? syncDppAmountInUraian(uraian, dpp)
+      : `${cleanItemDesc}${tokoSuffix} (DPP ${formatRpDot(dpp)})`;
+
+    return {
+      eligible: true,
+      categoryKind: 'JASA_PPH4',
+      reasonLabel: meta.reasonLabel,
+      supportsBrutoVsDpp: false,
+      finalPengeluaran: nominalInput,
+      dpp,
+      ppnOrPbjtAdded: 0,
+      finalUraian,
+      taxRows,
+    };
+  }
+
+  if (meta.categoryKind === 'MATERIAL_PPN' && meta.taxableNominal > 2_000_000) {
+    const isDpp = taxNominalMode === 'DPP';
+    const baseTaxable = meta.taxableNominal;
+    const dpp = isDpp ? baseTaxable : Math.round((baseTaxable * 100) / 111);
+    const kenaPajak = dpp > 2_000_000;
+
+    if (!kenaPajak) {
+      return {
+        eligible: false,
+        categoryKind: 'NOTA_KECIL',
+        reasonLabel: `DPP ${formatRpDot(dpp)} ≤ Rp2.000.000 — otomatis bebas PPN & PPh 22`,
+        supportsBrutoVsDpp: true,
+        finalPengeluaran: nominalInput,
+        dpp,
+        ppnOrPbjtAdded: 0,
+        finalUraian: uraian,
+        taxRows: [],
+      };
+    }
+
+    const ppn = isDpp ? Math.round(dpp * 0.11) : Math.max(0, baseTaxable - dpp);
+    const pph22 = Math.round(dpp * 0.015);
+    const finalPengeluaran = isDpp ? nominalInput + ppn : nominalInput;
+    const fakturNo = getNextTaxDocNumber('FAKTUR', tglFull, pajakRows);
+    const bpuNo = getNextTaxDocNumber('BPU', tglFull, pajakRows);
+
+    const taxRows: Omit<PajakRowItem, 'id'>[] = [
+      {
+        tanggal: tglFull,
+        nomorBukti: noBuktiClean,
+        uraian: `Pungutan PPN 11% atas ${cleanItemDesc}${tokoSuffix}`,
+        penerimaan: ppn,
+        pengeluaran: 0,
+        isTaxRow: true,
+        jenisPajak: 'PPN',
+        jenisBuktiPajak: 'Faktur Pajak',
+        nomorBuktiPajak: fakturNo,
+        statusSetor,
+        keteranganSetor: isSudahSetor ? undefined : 'Belum setor',
+        metodeSumber,
+      },
+      {
+        tanggal: tglFull,
+        nomorBukti: noBuktiClean,
+        uraian: `Pungutan PPh 22 (1,5%) atas ${cleanItemDesc}${tokoSuffix}`,
+        penerimaan: pph22,
+        pengeluaran: 0,
+        isTaxRow: true,
+        jenisPajak: 'PPH 22',
+        jenisBuktiPajak: 'Bukti Pungut',
+        nomorBuktiPajak: bpuNo,
+        statusSetor,
+        keteranganSetor: isSudahSetor ? undefined : 'Belum setor',
+        metodeSumber,
+      },
+    ];
+
+    if (isSudahSetor) {
+      taxRows.push(
+        {
+          tanggal: tglFull,
+          nomorBukti: getNextDinasBuktiNumber('BPN', tglFull, transactions, pajakRows, 0),
+          uraian: `Setor PPN atas ${cleanItemDesc}${tokoSuffix}`,
+          penerimaan: 0,
+          pengeluaran: ppn,
+          isTaxRow: true,
+          jenisPajak: 'PPN',
+          jenisBuktiPajak: 'NTPN',
+          nomorBuktiPajak: '-',
+          statusSetor: 'SUDAH',
+          metodeSumber,
+        },
+        {
+          tanggal: tglFull,
+          nomorBukti: getNextDinasBuktiNumber('BPN', tglFull, transactions, pajakRows, 1),
+          uraian: `Setor PPh 22 atas ${cleanItemDesc}${tokoSuffix}`,
+          penerimaan: 0,
+          pengeluaran: pph22,
+          isTaxRow: true,
+          jenisPajak: 'PPH 22',
+          jenisBuktiPajak: 'NTPN',
+          nomorBuktiPajak: '-',
+          statusSetor: 'SUDAH',
+          metodeSumber,
+        }
+      );
+    }
+
+    const finalUraian = /\(DPP/i.test(uraian)
+      ? syncDppAmountInUraian(uraian, dpp)
+      : `${cleanItemDesc}${tokoSuffix} (DPP ${formatRpDot(dpp)} + PPN 11%)`;
+
+    return {
+      eligible: true,
+      categoryKind: 'MATERIAL_PPN',
+      reasonLabel: meta.reasonLabel,
+      supportsBrutoVsDpp: true,
+      finalPengeluaran,
+      dpp,
+      ppnOrPbjtAdded: isDpp ? ppn : 0,
+      finalUraian,
+      taxRows,
+    };
+  }
+
+  return {
+    eligible: false,
+    categoryKind: meta.categoryKind,
+    reasonLabel: meta.reasonLabel,
+    supportsBrutoVsDpp: false,
+    finalPengeluaran: nominalInput,
+    dpp: nominalInput,
+    ppnOrPbjtAdded: 0,
+    finalUraian: uraian,
+    taxRows: [],
+  };
+}
+
+
 

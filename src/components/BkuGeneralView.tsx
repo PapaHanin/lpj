@@ -251,6 +251,25 @@ export const BkuGeneralView: React.FC = () => {
 
       {/* Render Lembar BKU Bulanan Format Dinas 2026 */}
       {groupsToRender.map((group, gIdx) => {
+        const txRowsInGroup = group.bkuRows.filter((r) => !r.isInitial && r.transaction);
+        const groupTxIds = Array.from(new Set(txRowsInGroup.map((r) => r.transaction!.id)));
+        const isAllGroupSelected =
+          groupTxIds.length > 0 && groupTxIds.every((id) => selectedTxIds.includes(id));
+
+        const toggleSelectAllGroup = () => {
+          if (isAllGroupSelected) {
+            setSelectedTxIds((prev) => prev.filter((id) => !groupTxIds.includes(id)));
+          } else {
+            setSelectedTxIds((prev) => Array.from(new Set([...prev, ...groupTxIds])));
+          }
+        };
+
+        const handleToggleSelect = (id: string) => {
+          setSelectedTxIds((prev) =>
+            prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+          );
+        };
+
         const isSearching = Boolean(searchQuery.trim());
         const displayRows = isSearching
           ? group.bkuRows.filter((r) => {
@@ -290,6 +309,15 @@ export const BkuGeneralView: React.FC = () => {
               <table className="w-full text-xs border-collapse border border-black text-black font-sans">
                 <thead>
                   <tr className="bg-[#ffff00] text-black font-bold text-center">
+                    <th className="border border-black py-2 px-1 w-9 text-center print:hidden bg-slate-800 text-white select-none">
+                      <input
+                        type="checkbox"
+                        title="Pilih Semua Transaksi BKU Bulan Ini"
+                        checked={isAllGroupSelected}
+                        onChange={toggleSelectAllGroup}
+                        className="w-4 h-4 rounded cursor-pointer align-middle accent-amber-400"
+                      />
+                    </th>
                     <th className="border border-black py-2.5 px-2 w-10 text-center font-bold">
                       No
                     </th>
@@ -321,7 +349,7 @@ export const BkuGeneralView: React.FC = () => {
                   {isSearching && displayRows.length === 0 ? (
                     <tr>
                       <td
-                        colSpan={8}
+                        colSpan={9}
                         className="border border-black py-8 text-center text-slate-500 italic bg-amber-50/40"
                       >
                         Tidak ada transaksi pada bulan {group.label} yang cocok dengan kata kunci &quot;{searchQuery}&quot;
@@ -331,12 +359,29 @@ export const BkuGeneralView: React.FC = () => {
                     displayRows.map((item) => {
                       const isTax = item.isTaxRow;
                       const isInitial = item.isInitial;
+                      const tx = item.transaction;
+                      const isSelected = Boolean(tx && selectedTxIds.includes(tx.id));
 
                       return (
                         <tr
                           key={item.id}
-                          className="hover:bg-amber-50/40 transition text-black font-sans"
+                          className={`hover:bg-amber-50/40 transition text-black font-sans ${
+                            isSelected ? 'bg-amber-100/70' : ''
+                          }`}
                         >
+                          <td className="border border-black py-1.5 px-1 text-center print:hidden">
+                            {tx ? (
+                              <input
+                                type="checkbox"
+                                checked={isSelected}
+                                onChange={() => handleToggleSelect(tx.id)}
+                                className="w-4 h-4 rounded cursor-pointer align-middle accent-purple-800"
+                              />
+                            ) : (
+                              <span className="text-slate-400 font-mono text-[10px]">-</span>
+                            )}
+                          </td>
+
                           {/* Kolom 1: No */}
                           <td className="border border-black py-1.5 px-2 text-center font-medium">
                             {item.no}
@@ -467,6 +512,7 @@ export const BkuGeneralView: React.FC = () => {
 
                   {/* Baris Bawah: Total (Kuning + Hijau sesuai Format Dinas) */}
                   <tr className="font-bold text-black">
+                    <td className="border border-black py-2 px-1 print:hidden bg-[#ffff00]"></td>
                     <td
                       colSpan={4}
                       className="border border-black py-2 px-3 text-right font-bold text-black bg-[#ffff00]"

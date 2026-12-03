@@ -15,10 +15,11 @@ import {
   AlertTriangle,
   ArrowRight,
   Sparkles,
-  RotateCcw,
   Calculator,
   Printer,
   HelpCircle,
+  Zap,
+  Globe,
 } from 'lucide-react';
 import { useLpjStore } from '../store/lpjStore';
 import { ActiveTab } from '../types';
@@ -45,7 +46,7 @@ interface GuideSection {
   tips: string[];
   actionLabel?: string;
   targetTab?: ActiveTab;
-  targetModal?: 'profile' | 'backup';
+  targetModal?: 'profile' | 'backup' | 'transaction';
   keywords: string[];
 }
 
@@ -54,57 +55,106 @@ const GUIDE_SECTIONS: GuideSection[] = [
     id: 'dashboard',
     number: '01',
     title: 'Dashboard',
-    subtitle: 'Ringkasan Dana, Realisasi & Navigasi Cepat',
+    subtitle: 'Ringkasan Dana, Sisa Kas Bersih & Navigasi Cepat',
     icon: LayoutDashboard,
     summary:
-      'Halaman utama untuk memantau kondisi keuangan proyek DAK Fisik secara menyeluruh dalam satu layar: total dana masuk, total belanja, sisa saldo bank, sisa kas tunai, serta persentase realisasi anggaran.',
+      'Halaman utama untuk memantau kondisi keuangan proyek DAK Fisik dalam satu layar: total dana masuk, total belanja, sisa saldo bank, sisa kas tunai, pajak yang belum disetor, serta sisa kas bersih setelah kewajiban pajak.',
     steps: [
       {
-        title: '1. Cek Kartu Ringkasan Anggaran',
-        desc: 'Perhatikan 4 kartu utama di bagian atas: Total Penerimaan Dana Bantuan, Total Pengeluaran/Belanja, Sisa Saldo Gabungan, dan Rincian Saldo Bank vs Kas Tunai.',
+        title: '1. Cek Kartu Ringkasan Anggaran & Saldo Real-Time',
+        desc: 'Perhatikan kartu di bagian atas: Total Penerimaan, Total Pengeluaran/Belanja, Sisa Saldo Bank, dan Sisa Saldo Kas Tunai. Seluruh angka di Dashboard tersinkronisasi 100% dengan hitungan resmi Buku Kas Umum (BKU).',
       },
       {
-        title: '2. Pantau Progres Realisasi & Keseimbangan Kas',
-        desc: 'Pastikan persentase realisasi sesuai tahapan fisik pekerjaan di lapangan dan tidak ada selisih kas antara BKU Umum dengan gabungan Bank + Tunai.',
+        title: '2. Pantau Pajak Belum Disetor & Sisa Kas Bersih',
+        desc: 'Di kotak Posisi Penutupan Kas Terkini terdapat indikator "Pajak Belum Disetor (di Saldo)" dan "Sisa Kas Bersih Setelah Pajak". Jika masih ada pajak berstatus Belum Setor, uang pajak tersebut masih mengendap di saldo kas/bank Anda.',
       },
       {
         title: '3. Gunakan Tombol Akses Cepat',
-        desc: 'Dari Dashboard Anda bisa langsung menekan tombol "+ Input Transaksi", membuka "Pengaturan Kop", atau berpindah cepat ke BK Umum, BKU Tunai, BK Bank, BKU Pajak, dan Cetak Kwitansi.',
+        desc: 'Dari Dashboard Anda dapat langsung menekan tombol Input Transaksi, membuka Pengaturan Kop, atau berpindah cepat ke BK Umum, BKU Tunai, BK Bank, BKU Pajak, dan Cetak Kwitansi.',
       },
     ],
     features: [
       {
-        name: 'Kartu Identitas Sekolah & Bulan Aktif',
-        detail: 'Menampilkan nama sekolah, judul pekerjaan, serta bulan laporan aktif sesuai Pengaturan Kop.',
+        name: 'Indikator Sisa Kas Bersih Setelah Pajak',
+        detail: 'Memperlihatkan sisa kas sesungguhnya jika seluruh pajak terutang dibayarkan, sehingga bendahara terhindar dari kesan saldo berlebih atau minus mendadak.',
       },
       {
         name: 'Grafik & Statistik Belanja per Kategori',
-        detail: 'Memecah total pengeluaran berdasarkan Bahan, Upah, Alat, dan Operasional secara otomatis.',
+        detail: 'Memecah total pengeluaran berdasarkan Bahan, Upah, Alat, dan Operasional secara otomatis sesuai Kolom 8 BKU.',
       },
       {
-        name: 'Tombol Input Transaksi (+)',
-        detail: 'Membuka form transaksi template dinas yang langsung menyinkronkan BKU Umum, Bank/Tunai, dan Pajak.',
+        name: 'Kartu Identitas Sekolah & Bulan Aktif',
+        detail: 'Menampilkan nama sekolah, judul pekerjaan, serta bulan laporan aktif sesuai Pengaturan Kop.',
       },
     ],
     tips: [
-      'Saat pertama kali membuka aplikasi baru (atau setelah Reset), ubah terlebih dahulu Identitas Sekolah & Nama Pejabat melalui Pengaturan Kop sebelum menginput transaksi pertama.',
+      'Jika Sisa Kas Bersih Setelah Pajak bernilai negatif (minus), periksa apakah total belanja + pajak melebihi dana yang diterima atau ada belanja bank yang keliru dicatat sebagai tunai.',
+      'Saat pertama kali memulai proyek baru, ubah terlebih dahulu Identitas Sekolah & Nama Pejabat melalui Pengaturan Kop sebelum menginput transaksi pertama.',
     ],
     actionLabel: 'Buka Dashboard',
     targetTab: 'dashboard',
-    keywords: ['dashboard', 'ringkasan', 'saldo', 'realisasi', 'awal', 'grafik'],
+    keywords: ['dashboard', 'ringkasan', 'saldo', 'realisasi', 'sisa kas bersih', 'pajak belum disetor', 'minus'],
+  },
+  {
+    id: 'input-transaksi',
+    number: '02',
+    title: 'Input Transaksi & Pajak Otomatis',
+    subtitle: 'Mode Input Ringkas (3 Langkah), Pajak 1-Klik & 10 Template Dinas',
+    icon: Zap,
+    summary:
+      'Form input transaksi kini memiliki 2 tampilan yang bisa diganti kapan saja tanpa mengubah alur maupun data pembukuan: "Input Ringkas (3 Langkah)" untuk pengisian super cepat sehari-hari, serta "Mode Lengkap & Template Dinas" untuk 10 format resmi Dinas 2026.',
+    steps: [
+      {
+        title: '1. Input Ringkas (3 Langkah) — Cepat untuk Pengguna Baru & Harian',
+        desc: 'Saat membuka INPUT TRANSAKSI, secara default tampil 3 langkah singkat: (1) Pilih Jenis (Belanja Tunai / Belanja Bank / Tarik Tunai SP2D / Dana Masuk Bank), (2) Isi Tanggal, Nama Toko & Uraian, (3) Isi Nominal. Nomor bukti dan Jenis Biaya otomatis diisi di balik layar dan dapat dibuka kapan saja di "Detail Tambahan (Opsional)".',
+      },
+      {
+        title: '2. Pajak Otomatis 1-Klik di Input Manual (> Rp2 Juta / Konsumsi / Jasa)',
+        desc: 'Jika Anda mengetik belanja material/alat > Rp2.000.000, konsumsi rapat (PBJT 10%), atau jasa perencana/pengawas (PPh 4(2) 3,5%), kotak "Hitung & Catat Pajak Otomatis ke Buku Pajak" langsung muncul. Pilih apakah nominal nota "Sudah Termasuk Pajak (Bruto)" atau "Tambah Pajak di Atasnya (DPP)" serta status setornya ("Belum Setor" / "Sudah Setor").',
+      },
+      {
+        title: '3. Deteksi Cerdas di Belakang Layar',
+        desc: 'Sistem otomatis memilihkan Jenis Biaya (Bahan/Upah/Alat/Operasional) dan prefix Nomor Bukti (KW/NT/SPL/TF/SP2D), serta memberi penanda khusus bila belanja bebas pungut pajak (seperti pasir/batu lokal murni, nota s.d. Rp2 juta, belanja via SIPLah, atau upah tukang).',
+      },
+      {
+        title: '4. Mode Lengkap & Template Cepat Format Dinas 2026',
+        desc: 'Klik tab "Mode Lengkap & Template Dinas" di bagian atas modal bila ingin mengakses ke-10 tombol template resmi Dinas (Material > 2Jt, Konsumsi PBJT, Jasa Konstruksi, Upah Periode, Upah Harian 0%, SIPLah, Nota < 2Jt, Tarik Tunai CEK, Dana Masuk TF) atau menyisipkan nomor kuitansi (+1).',
+      },
+    ],
+    features: [
+      {
+        name: 'Default Aman Bruto & Belum Setor',
+        detail: 'Pada Pajak Otomatis 1-Klik, opsi default adalah "Sudah Termasuk Pajak" (agar nilai belanja BKU tidak membengkak mendadak) dan "Belum Setor" (agar kas belum terpotong sebelum pajak benar-benar disetor).',
+      },
+      {
+        name: 'Edit Belanja Rincian Nota Aman & Sinkron Pajak',
+        detail: 'Saat mengedit atau menghapus 1 item kecil dari nota yang sudah mengandung DPP + PPN/PBJT, sistem menjaga perhitungan pajak proporsional dan otomatis menyinkronkan nominal pajak "Belum Setor" terkait di BKU Pajak.',
+      },
+      {
+        name: 'Auto-Fill Riwayat & Rincian Nota',
+        detail: 'Mengetik ulang uraian atau nama barang yang pernah diinput otomatis memunculkan saran penerima, satuan, dan harga satuan sebelumnya.',
+      },
+    ],
+    tips: [
+      'Untuk belanja pasir atau batu kali murni di atas Rp2 juta, deteksi cerdas otomatis menandainya bebas PPN & PPh 22 sehingga Anda tidak perlu bingung mematikan pajak manual.',
+      'Jika ingin menambahkan atau mengubah item pada transaksi lama yang sudah ada pajaknya, gunakan tombol Edit di baris transaksi — sistem akan menghitung ulang DPP + pajak serta memperbarui pajak Belum Setor secara otomatis.',
+    ],
+    actionLabel: 'Buka Form Input Transaksi',
+    targetModal: 'transaction',
+    keywords: ['input', 'ringkas', 'lengkap', 'template dinas', 'pajak otomatis', 'bruto', 'dpp', 'pasir', 'siplah', 'deteksi cerdas', 'edit nota'],
   },
   {
     id: 'bku',
-    number: '02',
+    number: '03',
     title: 'BK Umum (BKU)',
-    subtitle: 'Buku Kas Umum Format Dinas — Sinkron 4 Buku',
+    subtitle: 'Buku Kas Umum Format Dinas, Kotak Centang & Sinkron 4 Buku',
     icon: BookOpen,
     summary:
-      'Buku induk pembukuan yang mencatat seluruh mutasi penerimaan dan pengeluaran kas secara kronologis per bulan, lengkap dengan Penutupan Kas Bulanan (Perbedaan = Rp 0) dan Rekapitulasi Pajak.',
+      'Buku induk pembukuan yang mencatat seluruh mutasi penerimaan dan pengeluaran kas secara kronologis per bulan, dilengkapi kotak centang pilih transaksi, Penutupan Kas Bulanan (Perbedaan = Rp 0), dan Rekapitulasi Pajak.',
     steps: [
       {
-        title: '1. Input Transaksi dengan Template Dinas',
-        desc: 'Klik "INPUT TRANSAKSI" di sidebar kiri, lalu pilih kategori template (Dana Masuk SP2D, Tarik Tunai CEK, Belanja Material + Pajak, Konsumsi Rapat, Jasa Perencana, SIPLah, Nota Kecil, atau Upah Tukang).',
+        title: '1. Gunakan Kotak Centang (Checklist) di Tabel BKU Umum',
+        desc: 'Setiap baris transaksi kini memiliki kotak centang di kolom kiri (dan kotak "Pilih Semua" per bulan di header tabel). Centang 1, 2, atau beberapa transaksi sekaligus untuk memunculkan bilah aksi cepat: Edit, Pindah Atas/Bawah, Tukar Nomor, Ganti & Urutkan, atau Hapus Terpilih. Kotak centang otomatis disembunyikan saat dicetak/PDF.',
       },
       {
         title: '2. Perhatikan Input Nilai Belanja & Pajak',
@@ -112,67 +162,68 @@ const GUIDE_SECTIONS: GuideSection[] = [
       },
       {
         title: '3. Filter Bulan & Cari Transaksi',
-        desc: 'Gunakan tombol "Semua Bulan" atau pilih bulan tertentu di toolbar atas untuk fokus pada satu bulan tutup buku, serta gunakan kolom pencarian untuk mencari berdasarkan uraian, nomor bukti (KW/TF/CEK), atau nominal.',
+        desc: 'Gunakan tombol "Semua Bulan" atau pilih bulan tertentu di toolbar atas untuk fokus pada satu bulan tutup buku, serta gunakan kolom pencarian berdasarkan uraian, nomor bukti (KW/NT/TF/CEK), atau nominal.',
       },
       {
-        title: '4. Rapikan, Sisipkan Nomor, atau Undo/Redo',
-        desc: 'Jika ada nomor kuitansi terlewat gunakan "Ganti & Urutkan". Jika memiliki ratusan transaksi lama yang belum seragam, gunakan "Rapikan Format Dinas". Bila ada kekeliruan, klik tombol "Restore (Undo)" untuk mundur atau "Maju (Redo)".',
+        title: '4. Rapikan Format Dinas, Sisipkan Nomor, atau Undo/Redo',
+        desc: 'Jika ingin menyeragamkan transaksi lama gunakan "Rapikan Format Dinas" (tersedia pratinjau dampak saldo sebelum disimpan agar nominal & saldo kas tidak berubah di luar kendali). Bila ada kekeliruan, klik "Restore (Undo)" untuk mundur atau "Redo" untuk maju.',
       },
     ],
     features: [
       {
+        name: 'Kotak Centang Baris & Pilih Semua per Bulan',
+        detail: 'Memudahkan penghapusan massal, penukaran nomor 2 transaksi terpilih, atau pergeseran posisi transaksi langsung dari tabel BKU Umum.',
+      },
+      {
         name: 'Tarik Tunai: AKTIF / NON-AKTIF',
-        detail: 'Mengatur apakah mutasi penarikan uang dari bank (CEK) ditampilkan di BKU Umum atau hanya di BK Bank & BKU Tunai sesuai kebiasaan pemeriksa daerah.',
+        detail: 'Mengatur apakah mutasi penarikan uang dari bank (CEK/SP2D) ditampilkan di BKU Umum atau hanya di BK Bank & BKU Tunai sesuai standar pemeriksa daerah.',
       },
       {
         name: 'Ganti & Urutkan Nomor Bukti',
-        detail: 'Menyisipkan nomor bukti di tengah urutan dan menggeser nomor berikutnya secara otomatis, menukar 2 nomor bukti, atau menyelaraskan tanggal BKU.',
+        detail: 'Menyisipkan nomor bukti di tengah urutan dan menggeser nomor berikutnya (+1) secara otomatis, menukar 2 nomor bukti, atau menyelaraskan tanggal BKU.',
       },
       {
-        name: 'Rapikan Format Dinas',
-        detail: 'Mengonversi massal uraian dan nama toko ratusan transaksi lama menjadi format resmi dinas tanpa merubah nominal belanja yang sudah Anda tetapkan.',
+        name: 'Rapikan Format Dinas (Dengan Pratinjau Saldo)',
+        detail: 'Menyeragamkan ratusan uraian transaksi lama ke format Dinas dengan opsi aman (tanpa hitung ulang paksa bila tidak diminta) serta menampilkan simulasi perubahan saldo sebelum konfirmasi.',
       },
       {
-        name: 'Restore (Undo) & Maju (Redo)',
-        detail: 'Menyimpan hingga 10 riwayat perubahan terakhir. Klik Restore (Undo) untuk kembali ke kegiatan sebelumnya kapan saja.',
-      },
-      {
-        name: 'Export Excel (.xlsx) & Cetak PDF',
-        detail: 'Tersedia di toolbar atas halaman BKU untuk mengunduh laporan multi-sheet atau mencetak langsung lengkap dengan tanda tangan tutup buku.',
+        name: 'Restore (Undo), Redo, Export Excel & Cetak PDF',
+        detail: 'Menyimpan riwayat perubahan terakhir untuk Undo/Redo cepat serta mendukung export Excel multi-sheet dan cetak PDF resmi.',
       },
     ],
     tips: [
       'Selalu periksa bagian bawah tabel tutup buku setiap bulan: pastikan baris "Perbedaan" menunjukkan angka Rp 0,00 yang menandakan BKU Umum sudah seimbang 100% dengan Bank + Tunai.',
+      'Saat memakai fitur "Rapikan Format Dinas", selalu cek kotak simulasi dampak saldo di modal sebelum menekan tombol Terapkan.',
     ],
     actionLabel: 'Buka BK Umum',
     targetTab: 'bku',
-    keywords: ['bku', 'bk umum', 'umum', 'tarik tunai', 'rapikan', 'undo', 'redo', 'restore', 'urutkan', 'excel'],
+    keywords: ['bku', 'bk umum', 'umum', 'centang', 'kotak centang', 'checklist', 'pilih semua', 'tarik tunai', 'rapikan', 'undo', 'redo', 'restore', 'urutkan', 'excel'],
   },
   {
     id: 'bku-tunai',
-    number: '03',
+    number: '04',
     title: 'BKU Tunai',
     subtitle: 'Buku Pembantu Kas Tunai & Rincian Sub-Item Nota',
     icon: Banknote,
     summary:
-      'Mencatat pergerakan uang tunai di tangan Bendahara, mulai dari uang masuk hasil Tarik Tunai dari bank (CEK), pembayaran belanja tunai (KW/NT), upah tukang, hingga pungutan dan setoran pajak tunai.',
+      'Mencatat pergerakan uang tunai di tangan Bendahara, mulai dari uang masuk hasil Tarik Tunai dari bank (CEK/SP2D), pembayaran belanja tunai (KW/NT), upah tukang, hingga pungutan dan setoran pajak tunai.',
     steps: [
       {
         title: '1. Catat Penarikan Tunai dari Bank Terlebih Dahulu',
-        desc: 'Sebelum menginput belanja tunai, pastikan sudah ada transaksi "Tarik Tunai (CEK)" agar saldo kas tunai di BKU Tunai tidak minus.',
+        desc: 'Sebelum menginput belanja tunai, pastikan sudah ada transaksi "Tarik Tunai (CEK/SP2D)" agar saldo kas tunai di BKU Tunai tidak minus.',
       },
       {
         title: '2. Input Belanja Tunai Beserta Rincian Barang (Sub-Item Nota)',
         desc: 'Saat menginput belanja material/konsumsi tunai, Anda dapat menambahkan daftar rincian barang (misal: Semen 50 sak, Pasir 2 ret, Besi 20 btg) agar masuk ke Daftar Barang/Belanja dan muncul sebagai lampiran nota.',
       },
       {
-        title: '3. Cek Item Nota & Cetak Rincian',
-        desc: 'Pada baris belanja yang memiliki lencana "item nota", klik tombol mata/rincian untuk melihat atau mengedit isi nota. Saat akan mencetak lampiran lengkap, aktifkan tampilan item nota sebelum klik Cetak.',
+        title: '3. Edit Rincian Nota dengan Aman',
+        desc: 'Klik tombol rincian/Edit pada baris belanja ber-sub-item bila perlu mengubah volume, harga, atau menghapus salah satu item. Nilai DPP, tambahan pajak PPN/PBJT, serta baris pajak "Belum Setor" otomatis menyesuaikan secara proporsional.',
       },
     ],
     features: [
       {
-        name: 'Otomatis Terima Dana dari Tarik Tunai (CEK)',
+        name: 'Otomatis Terima Dana dari Tarik Tunai (CEK/SP2D)',
         detail: 'Setiap transaksi Tarik Tunai otomatis masuk di kolom Penerimaan BKU Tunai dan kolom Kredit BK Bank secara bersamaan.',
       },
       {
@@ -180,37 +231,37 @@ const GUIDE_SECTIONS: GuideSection[] = [
         detail: 'Satu kuitansi/nota dapat memuat puluhan jenis barang berbeda lengkap dengan volume, satuan, dan harga satuan.',
       },
       {
-        name: 'Tombol Quick Input & Export BKU Tunai',
-        detail: 'Tersedia di bagian atas halaman BKU Tunai lengkap dengan tombol Restore (Undo) & Redo.',
+        name: 'Sinkronisasi Penuh dengan BKU Umum & Daftar Bahan',
+        detail: 'Perubahan di rincian nota langsung memperbarui BKU Umum, Rekap Daftar Bahan, dan Pajak terkait.',
       },
     ],
     tips: [
-      'Jika saldo kas tunai tiba-tiba berwarna merah/minus di pertengahan bulan, periksa urutan tanggal antara transaksi Tarik Tunai (CEK) dan tanggal Belanja Tunai (KW).',
+      'Jika saldo kas tunai tiba-tiba berwarna merah/minus di pertengahan bulan, periksa urutan tanggal Tarik Tunai vs Belanja Tunai, atau cek apakah ada pembayaran pajak tunai yang sebenarnya bersumber dari transfer Bank.',
     ],
     actionLabel: 'Buka BKU Tunai',
     targetTab: 'bku-tunai',
-    keywords: ['tunai', 'bku tunai', 'kas tunai', 'nota', 'sub item', 'cek', 'barang'],
+    keywords: ['tunai', 'bku tunai', 'kas tunai', 'nota', 'sub item', 'cek', 'barang', 'edit item'],
   },
   {
     id: 'bk-bank',
-    number: '04',
+    number: '05',
     title: 'BK Bank',
     subtitle: 'Buku Pembantu Kas Bank (Rekening Giro / Tabungan)',
     icon: Landmark,
     summary:
-      'Memantau mutasi rekening bank sekolah: Debet (dana bantuan masuk tahap 1/2/3 atau jasa giro), Kredit (penarikan tunai CEK, transfer langsung TF ke penyedia/SIPLah, serta pembayaran pajak non-tunai).',
+      'Memantau mutasi rekening bank sekolah: Debet (dana bantuan masuk tahap 1/2/3 atau jasa giro), Kredit (penarikan tunai CEK/SP2D, transfer langsung TF ke penyedia/SIPLah, serta pembayaran pajak non-tunai).',
     steps: [
       {
         title: '1. Input Dana Bantuan Masuk (Debet Bank)',
-        desc: 'Gunakan template "Dana Masuk Bantuan" dengan metode Bank. Nominal ini menjadi saldo awal/sumber utama rekening bank sekolah.',
+        desc: 'Gunakan jenis "Dana Masuk Bank" di Mode Ringkas atau template "Dana Masuk (TF)" dengan metode Bank. Nominal ini menjadi sumber saldo awal/dana rekening bank sekolah.',
       },
       {
         title: '2. Input Penarikan Tunai ke Kas (Kredit Bank -> Debet Tunai)',
-        desc: 'Gunakan metode "Tarik Tunai (CEK)". Nilai penarikan otomatis mengurangi saldo BK Bank dan menambah saldo BKU Tunai.',
+        desc: 'Gunakan jenis "Tarik Tunai (SP2D)" atau template CEK. Nilai penarikan otomatis mengurangi saldo BK Bank dan menambah saldo BKU Tunai.',
       },
       {
         title: '3. Input Pembayaran Transfer / SIPLah (Kredit Bank)',
-        desc: 'Untuk belanja yang dibayar langsung dari rekening sekolah (transfer vendor, SIPLah, atau jasa konsultan non-tunai), pilih metode "BANK (Transfer)".',
+        desc: 'Untuk belanja yang dibayar langsung dari rekening sekolah (transfer vendor, SIPLah, atau jasa konsultan non-tunai), pilih metode "Belanja Bank" / "BANK".',
       },
     ],
     features: [
@@ -232,12 +283,12 @@ const GUIDE_SECTIONS: GuideSection[] = [
   },
   {
     id: 'bku-pajak',
-    number: '05',
+    number: '06',
     title: 'BKU Pajak',
-    subtitle: 'Buku Pembantu Pajak (10 Kolom), Rumus Tarif & Status Setor',
+    subtitle: 'Buku Pembantu Pajak (10 Kolom), Saldo Awal, Rumus & Status Setor',
     icon: FileCheck2,
     summary:
-      'Mencatat seluruh pemungutan (Penerimaan) dan penyetoran (Pengeluaran) pajak secara akurat sesuai format dinas 10 kolom, dilengkapi tombol status centang Belum Setor / Sudah Setor serta kalkulator tarif pajak resmi.',
+      'Mencatat seluruh pemungutan (Penerimaan) dan penyetoran (Pengeluaran) pajak secara akurat sesuai format dinas 10 kolom, dilengkapi tombol centang Belum Setor / Sudah Setor, carry-forward saldo pajak antar bulan, serta sinkronisasi otomatis saat transaksi sumber diedit.',
     steps: [
       {
         title: '1. Pahami Rumus & Tarif Pajak Resmi di Aplikasi',
@@ -245,37 +296,38 @@ const GUIDE_SECTIONS: GuideSection[] = [
       },
       {
         title: '2. Gunakan Tombol Centang Status Setor Pajak',
-        desc: 'Untuk transaksi pungutan pajak yang masih berstatus "Belum Setor", klik tombol centang / "Setor Pajak" pada kolom Aksi (atau centang banyak baris sekaligus) untuk mengisikan Tanggal Setor, Nomor Bukti Setor, dan NTPN.',
+        desc: 'Selama pajak masih berstatus "Belum Setor", uang pajak tersebut masih tercatat berada di dalam Saldo BKU/Kas Tunai. Saat sudah disetor ke kas negara/daerah, klik tombol centang / "Setor Pajak" (bisa satu atau banyak baris sekaligus) untuk mengisi Tanggal Setor dan NTPN/NTPD sehingga saldo pajak turun.',
       },
       {
-        title: '3. Filter & Sinkronisasi Transaksi Lama',
-        desc: 'Gunakan filter "Semua / Belum Setor / Sudah Setor" untuk mengecek tunggakan pajak. Gunakan tombol "Sinkronkan dari BKU" bila ingin menarik pajak dari transaksi lama atau "Bersihkan Non-Pajak" agar hanya baris berpajak yang tampil.',
+        title: '3. Pahami Dampak Setor Pajak Terhadap Saldo Kas',
+        desc: 'Ketika semua pajak yang tadinya Belum Setor dibayarkan sekaligus, saldo kas akan berkurang sebesar total pajak tersebut. Jika saldo menjadi minus setelah semua pajak disetor, periksa Dashboard -> "Sisa Kas Bersih" atau cek apakah ada kuitansi belanja/sumber pembayaran (Tunai vs Bank) yang perlu disesuaikan.',
       },
     ],
     features: [
       {
-        name: 'Format Resmi 10 Kolom & Saldo Pajak',
-        detail: 'Menampilkan No, Tanggal, Jenis Bukti Pajak, No Bukti Pajak, Uraian, Jenis Pajak, Penerimaan (Pungutan), Pengeluaran (Setoran), Saldo, dan Aksi/Status.',
+        name: 'Sinkronisasi Otomatis Saat Edit Transaksi',
+        detail: 'Jika Anda mengedit nominal atau metode pembayaran (Tunai/Bank) pada belanja yang pajaknya masih "Belum Setor", baris pajak terkait otomatis menyesuaikan nilainya.',
       },
       {
-        name: 'Tombol Setor Pajak (Belum Setor vs Sudah Setor)',
-        detail: 'Memungkinkan bendahara menandai pajak mana yang sudah disetor ke kas negara (dengan NTPN) dan mana yang masih terutang di kas sekolah.',
+        name: 'Carry-Forward Saldo Awal Bulan Akurat',
+        detail: 'Sisa pajak belum setor dari bulan sebelumnya otomatis diteruskan menjadi Saldo Awal di tabel BKU Pajak bulan berikutnya.',
       },
       {
-        name: 'Kalkulator Pajak Otomatis & Preset Custom',
-        detail: 'Menghitung PPN, PPh 22, PPh 23, PPh 4(2), PPh 21, dan PBJT 10% otomatis dari nominal belanja bruto maupun DPP tanpa salah hitung.',
+        name: 'Tombol Setor Pajak & Filter Status',
+        detail: 'Filter cepat "Semua / Belum Setor / Sudah Setor", pengisian NTPN massal, serta tombol "Sinkronkan dari BKU" untuk transaksi lama.',
       },
     ],
     tips: [
-      'Jika saldo akhir BKU Pajak masih bernilai positif (> Rp 0), berarti masih ada pajak yang sudah dipungut tetapi belum disetor. Cek filter "Belum Setor" untuk menemukannya dalam 1 klik.',
+      'Jika saldo akhir BKU Pajak masih positif (> Rp 0), artinya masih ada uang pajak yang berada di kas/bank sekolah dan wajib disetorkan.',
+      'Pastikan metode sumber pajak (Kas Tunai vs Bank) sesuai dengan cara bendahara menyetorkannya agar Saldo Kas Tunai dan Saldo Bank tidak tertukar.',
     ],
     actionLabel: 'Buka BKU Pajak',
     targetTab: 'bku-pajak',
-    keywords: ['pajak', 'ppn', 'pph', 'pbjt', 'pajak daerah', 'setor', 'belum setor', 'ntpn', 'centang', '11%', '10%'],
+    keywords: ['pajak', 'ppn', 'pph', 'pbjt', 'pajak daerah', 'setor', 'belum setor', 'ntpn', 'centang', '11%', '10%', 'saldo awal', 'sinkron'],
   },
   {
     id: 'kwitansi',
-    number: '06',
+    number: '07',
     title: 'Cetak Kwitansi',
     subtitle: 'Kwitansi Pembayaran Resmi, Terbilang & Tanda Tangan 3 Pihak',
     icon: Receipt,
@@ -292,7 +344,7 @@ const GUIDE_SECTIONS: GuideSection[] = [
       },
       {
         title: '3. Cetak Satu Kwitansi atau Semua Sekaligus',
-        desc: 'Klik "Cetak / PDF" untuk mencetak kwitansi yang sedang dipilih ke printer atau PDF, atau gunakan opsi cetak masal / export sesuai kebutuhan LPJ.',
+        desc: 'Klik "Cetak / PDF" untuk mencetak kwitansi yang sedang dipilih ke printer atau PDF, atau gunakan opsi cetak massal sesuai kebutuhan LPJ.',
       },
     ],
     features: [
@@ -318,7 +370,7 @@ const GUIDE_SECTIONS: GuideSection[] = [
   },
   {
     id: 'daftar-barang',
-    number: '07',
+    number: '08',
     title: 'Daftar Barang/Belanja & Upah Tukang',
     subtitle: 'Rekap Material Otomatis, Ubah Harga Massal & Absensi Tukang DAK',
     icon: PackageCheck,
@@ -365,7 +417,7 @@ const GUIDE_SECTIONS: GuideSection[] = [
   },
   {
     id: 'pengaturan-kop',
-    number: '08',
+    number: '09',
     title: 'Pengaturan Kop & Bulan Laporan',
     subtitle: 'Identitas Sekolah, Pejabat Penandatangan & Tanggal Tutup Buku',
     icon: Settings,
@@ -392,7 +444,7 @@ const GUIDE_SECTIONS: GuideSection[] = [
     features: [
       {
         name: 'Otomatisasi Tanggal Tutup Buku Akhir Bulan',
-        detail: 'Memastikan tanggal penandatanganan laporan selalu akurat di akhir bulan berjalan (misal 31/08/2026).',
+        detail: 'Memastikan tanggal penandatanganan laporan selalu akurat di akhir bulan berjalan (misal 31/10/2026).',
       },
       {
         name: 'Opsi Tampilan Tarik Tunai di BKU',
@@ -408,46 +460,50 @@ const GUIDE_SECTIONS: GuideSection[] = [
   },
   {
     id: 'backup-reset',
-    number: '09',
-    title: 'Cadangkan Data, Pulihkan & Reset',
-    subtitle: 'Backup File JSON, Restore (Undo) & Kosongkan Data Sebelum Share Link',
+    number: '10',
+    title: 'Penyimpanan Data, Cadangkan & Reset',
+    subtitle: 'Data Lokal Per Perangkat, Backup File JSON, Undo & Reset Sebelum Share Link',
     icon: HardDrive,
     summary:
-      'Menjaga keamanan data pembukuan Anda agar tidak hilang saat clear cache browser, memulihkan perubahan keliru dengan Undo/Redo, serta mengosongkan seluruh data sebelum aplikasi dikirimkan ke sekolah lain.',
+      'Menjelaskan bagaimana data pembukuan tersimpan aman secara lokal di perangkat masing-masing (tidak saling bentrok saat link dibuka di laptop lain), cara membuat file cadangan .json, memulihkan perubahan dengan Undo/Redo, serta mengosongkan data sebelum membagikan aplikasi.',
     steps: [
       {
-        title: '1. Cadangkan Data Rutin ke File (.json)',
-        desc: 'Buka menu "Cadangkan & Pulihkan" di Opsi Dokumen sidebar kiri, lalu klik "Download Cadangan (.json)". Simpan file tersebut di folder aman komputer/HP atau Google Drive Anda.',
+        title: '1. Data Tersimpan Lokal di Perangkat Masing-Masing',
+        desc: 'Seluruh data pembukuan Anda tersimpan langsung di penyimpanan browser perangkat Anda sendiri (offline-first). Mengirimkan link aplikasi ke teman atau membuka/mengubah data di laptop lain TIDAK akan memengaruhi atau mengubah data di laptop Anda.',
       },
       {
-        title: '2. Pulihkan Data dari File Cadangan (.json)',
-        desc: 'Jika suatu saat ganti laptop/HP atau habis menghapus cache browser, buka "Cadangkan & Pulihkan" -> tab "Pulihkan Data" -> unggah file .json cadangan Anda. Semua transaksi, pajak, kop sekolah, dan absen tukang kembali utuh.',
+        title: '2. Cadangkan Data Rutin & Pindah Perangkat (.json)',
+        desc: 'Buka menu "Cadangkan & Pulihkan" di sidebar kiri -> klik "Download Cadangan (.json)". Simpan file tersebut di Google Drive atau flashdisk. Untuk memindahkan data ke laptop lain, cukup buka link aplikasi di laptop tersebut lalu unggah file .json lewat tab "Pulihkan Data".',
       },
       {
         title: '3. Gunakan Restore (Undo) untuk Salah Edit Cepat',
-        desc: 'Tombol "Restore (Undo)" di toolbar BKU berfungsi seperti tombol Back/Undo: sekali klik langsung membatalkan 1 langkah terakhir (hapus, edit, rapikan, atau sisip nomor), dan "Maju (Redo)" untuk mengulanginya kembali.',
+        desc: 'Tombol "Restore" di toolbar BKU berfungsi seperti tombol Undo: sekali klik membatalkan 1 langkah terakhir (hapus, edit, rapikan, atau sisip nomor), dan "Redo" untuk mengulanginya kembali.',
       },
       {
-        title: '4. Gunakan Tombol "Reset" Sebelum Membagikan Link ke Orang Lain',
-        desc: 'Di pojok paling bawah sidebar kiri terdapat tombol "Reset". Menekan Reset dan mengonfirmasi akan menghapus SEMUA transaksi, BKU pajak, daftar tukang, riwayat Undo/Redo, serta identitas sekolah Anda hingga kosong bersih — sehingga data Anda tidak ikut terbawa saat link dibagikan.',
+        title: '4. Gunakan Tombol "Reset" Jika Meminjamkan Perangkat / Sebelum Share Template',
+        desc: 'Di pojok paling bawah sidebar kiri terdapat tombol "Reset". Menekan Reset akan menghapus SEMUA transaksi, BKU pajak, daftar tukang, riwayat Undo/Redo, serta identitas sekolah di browser tersebut hingga kosong bersih.',
       },
     ],
     features: [
+      {
+        name: 'Isolasi Data Per Browser / Laptop',
+        detail: 'Pengguna lain yang membuka link aplikasi mendapatkan ruang kerja terpisah di browser mereka sendiri tanpa mengacak-acak data Anda.',
+      },
       {
         name: 'Backup JSON Lengkap (1 File Semua Modul)',
         detail: 'Menyimpan profil sekolah, semua transaksi, BKU pajak, data bangunan, absen tukang, dan daftar bahan kustom dalam satu file ringan.',
       },
       {
-        name: 'Reset Total Anti-Bocor Data',
-        detail: 'Membersihkan seluruh transaksi lama, riwayat Undo, dan identitas sekolah secara permanen (tetap bertahan walau halaman di-refresh).',
+        name: 'Reset Total Bersih',
+        detail: 'Membersihkan seluruh transaksi lama, riwayat Undo, dan identitas sekolah secara permanen dari browser aktif.',
       },
     ],
     tips: [
-      'WAJIB klik "Download Cadangan (.json)" terlebih dahulu sebelum Anda menekan tombol "Reset" di bawah sidebar, supaya data LPJ sekolah Anda tetap tersimpan aman dan bisa dipulihkan kapan pun diperlukan kembali!',
+      'WAJIB klik "Download Cadangan (.json)" terlebih dahulu sebelum membersihkan cache browser atau menekan tombol "Reset", agar data LPJ Anda tetap aman dan bisa dipulihkan kapan saja.',
     ],
     actionLabel: 'Buka Cadangkan & Pulihkan',
     targetModal: 'backup',
-    keywords: ['cadangkan', 'backup', 'pulihkan', 'restore', 'json', 'reset', 'hapus semua', 'link', 'clear cache', 'share'],
+    keywords: ['cadangkan', 'backup', 'pulihkan', 'restore', 'json', 'reset', 'hapus semua', 'link', 'share', 'laptop lain', 'penyimpanan lokal'],
   },
 ];
 
@@ -458,6 +514,7 @@ export const GuideModal: React.FC = () => {
     setActiveTab,
     openProfileModal,
     openBackupModal,
+    openTransactionModal,
   } = useLpjStore();
 
   const [selectedId, setSelectedId] = useState<string>('dashboard');
@@ -497,6 +554,8 @@ export const GuideModal: React.FC = () => {
       openProfileModal();
     } else if (sec.targetModal === 'backup') {
       openBackupModal();
+    } else if (sec.targetModal === 'transaction') {
+      openTransactionModal();
     } else if (sec.targetTab) {
       setActiveTab(sec.targetTab);
     }
@@ -517,11 +576,11 @@ export const GuideModal: React.FC = () => {
                   Buku Panduan Penggunaan Aplikasi LPJ
                 </h2>
                 <span className="bg-amber-400 text-purple-950 text-[10px] font-black px-2 py-0.5 rounded-full uppercase">
-                  9 Modul Lengkap
+                  10 Modul • Terbaru
                 </span>
               </div>
               <p className="text-xs text-purple-200 mt-0.5">
-                Panduan langkah demi langkah mulai dari Dashboard, seluruh BKU, Kwitansi, Daftar Barang/Tukang, Pengaturan Kop, hingga Cadangkan & Reset.
+                Panduan lengkap termasuk Input Ringkas 3 Langkah, Pajak Otomatis 1-Klik, Kotak Centang BKU, Sisa Kas Bersih &amp; Backup Data.
               </p>
             </div>
           </div>
@@ -543,7 +602,7 @@ export const GuideModal: React.FC = () => {
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari panduan (misal: pajak 10%, setor pajak, tarik tunai, tukang, reset, backup)..."
+              placeholder="Cari panduan (misal: input ringkas, pajak otomatis, kotak centang, sisa kas bersih, laptop lain)..."
               className="w-full pl-9 pr-8 py-2 text-xs sm:text-sm bg-white border border-purple-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-amber-400 text-slate-900 placeholder:text-slate-400"
             />
             {searchQuery && (
@@ -673,6 +732,34 @@ export const GuideModal: React.FC = () => {
               </div>
             </div>
 
+            {/* Special Quick Decision Box inside Input Transaksi chapter */}
+            {activeSection.id === 'input-transaksi' && (
+              <div className="bg-amber-50 border-2 border-amber-300 rounded-2xl p-4 space-y-2.5">
+                <div className="flex items-center gap-2 text-purple-950 font-black text-xs sm:text-sm">
+                  <Zap className="w-4 h-4 text-amber-600" />
+                  <span>Ringkasan Kapan Memakai Mode Ringkas vs Mode Lengkap</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-800">
+                  <div className="bg-white rounded-xl p-3 border border-amber-200">
+                    <div className="font-extrabold text-purple-950 mb-1">
+                      Pakai Mode Input Ringkas (3 Langkah)
+                    </div>
+                    <p className="text-slate-700 leading-relaxed">
+                      Cocok untuk input cepat harian: belanja toko &gt; Rp2 juta (pajak otomatis 1-klik), konsumsi PBJT 10%, nota kecil, pasir/batu bebas pajak, tarik tunai, maupun dana masuk.
+                    </p>
+                  </div>
+                  <div className="bg-white rounded-xl p-3 border border-amber-200">
+                    <div className="font-extrabold text-purple-950 mb-1">
+                      Pakai Mode Lengkap &amp; Template Dinas
+                    </div>
+                    <p className="text-slate-700 leading-relaxed">
+                      Cocok jika ingin merangkai kalimat resmi Dinas lengkap, mengisi nomor Faktur/NTPN sekaligus, menghitung upah harian/periode otomatis, atau menyisipkan nomor kuitansi (+1).
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* Special Tax Formula Quick Box inside BKU Pajak chapter */}
             {activeSection.id === 'bku-pajak' && (
               <div className="bg-emerald-50 border-2 border-emerald-200 rounded-2xl p-4 space-y-2.5">
@@ -701,25 +788,22 @@ export const GuideModal: React.FC = () => {
               </div>
             )}
 
-            {/* Special Reset Warning Box inside Backup & Reset chapter */}
+            {/* Special Sharing & Local Storage Clarification Box inside Backup & Reset chapter */}
             {activeSection.id === 'backup-reset' && (
-              <div className="bg-rose-50 border-2 border-rose-200 rounded-2xl p-4 space-y-2">
+              <div className="bg-rose-50 border-2 border-rose-200 rounded-2xl p-4 space-y-2.5">
                 <div className="flex items-center gap-2 text-rose-900 font-black text-xs sm:text-sm">
-                  <RotateCcw className="w-4 h-4 text-rose-700" />
-                  <span>Alur Aman Sebelum Mengirim Link ke Sekolah Lain</span>
+                  <Globe className="w-4 h-4 text-rose-700" />
+                  <span>Berbagi Link &amp; Keamanan Data Antar Laptop</span>
                 </div>
-                <ol className="list-decimal list-inside text-xs text-rose-950 space-y-1 leading-relaxed">
+                <ol className="list-decimal list-inside text-xs text-rose-950 space-y-1.5 leading-relaxed">
                   <li>
-                    Buka <strong>Cadangkan &amp; Pulihkan</strong> lalu klik <strong>Download Cadangan (.json)</strong> agar data LPJ sekolah Anda tersimpan aman.
+                    <strong>Mengirim link ke teman tidak mencampur data:</strong> Setiap laptop/browser menyimpan datanya sendiri secara lokal. Perubahan yang teman Anda buat di laptopnya tidak memengaruhi data di laptop Anda.
                   </li>
                   <li>
-                    Klik tombol <strong>Reset</strong> di pojok kiri bawah sidebar, lalu konfirmasi <strong>Ya, Hapus Semua Data</strong>.
+                    <strong>Cara memindahkan data antar perangkat:</strong> Buka <strong>Cadangkan &amp; Pulihkan</strong> di laptop lama → klik <strong>Download Cadangan (.json)</strong> → buka aplikasi di laptop baru → tab <strong>Pulihkan Data</strong> dan unggah file <code>.json</code> tadi.
                   </li>
                   <li>
-                    Semua transaksi, BKU pajak, absen tukang, riwayat Undo, dan profil sekolah lama akan hilang bersih. Link siap dibagikan!
-                  </li>
-                  <li>
-                    Jika Anda ingin membuka data sekolah Anda lagi di perangkat ini, tinggal pulihkan lewat file <code>.json</code> cadangan tadi.
+                    <strong>Sebelum meminjamkan browser yang sama:</strong> Unduh cadangan <code>.json</code> dulu, lalu tekan tombol <strong>Reset</strong> di pojok kiri bawah sidebar agar data sekolah sebelumnya bersih.
                   </li>
                 </ol>
               </div>
