@@ -398,7 +398,7 @@ export const RapikanTransaksiModal: React.FC = () => {
                 Rapikan Transaksi Lama ke Format Dinas 2026
               </h2>
               <p className="text-xs text-purple-200 mt-0.5">
-                Secara bawaan, tombol ini <strong>HANYA merapikan teks uraian &amp; nama toko</strong> tanpa mengubah nominal uang Anda. Alternatif lebih mudah: langsung pakai <strong>Edit (ikon pensil)</strong> di baris transaksi atau <strong>Template Cepat</strong> saat input baru.
+                Secara bawaan, tombol ini <strong>HANYA merapikan teks uraian &amp; nama toko</strong> tanpa mengubah nominal uang Anda. Alternatif lebih mudah: langsung pakai <strong>Edit (ikon pensil)</strong> di baris transaksi atau langsung gunakan <strong>Form Input 3 Langkah</strong> saat input baru.
               </p>
             </div>
           </div>

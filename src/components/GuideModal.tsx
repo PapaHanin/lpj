@@ -99,26 +99,26 @@ const GUIDE_SECTIONS: GuideSection[] = [
     id: 'input-transaksi',
     number: '02',
     title: 'Input Transaksi & Pajak Otomatis',
-    subtitle: 'Mode Input Ringkas (3 Langkah), Pajak 1-Klik & 10 Template Dinas',
+    subtitle: 'Form 3 Langkah Praktis, Deteksi Cerdas, Rincian Barang & Pajak Otomatis 1-Klik',
     icon: Zap,
     summary:
-      'Form input transaksi kini memiliki 2 tampilan yang bisa diganti kapan saja tanpa mengubah alur maupun data pembukuan: "Input Ringkas (3 Langkah)" untuk pengisian super cepat sehari-hari, serta "Mode Lengkap & Template Dinas" untuk 10 format resmi Dinas 2026.',
+      'Form input transaksi kini langsung menampilkan alur 3 langkah yang ringkas sekaligus lengkap: memilih jenis transaksi, mengisi tanggal/toko/uraian dengan deteksi otomatis, mengisi nominal atau rincian barang nota, serta mengaktifkan Pajak Otomatis 1-Klik.',
     steps: [
       {
-        title: '1. Input Ringkas (3 Langkah) — Cepat untuk Pengguna Baru & Harian',
-        desc: 'Saat membuka INPUT TRANSAKSI, secara default tampil 3 langkah singkat: (1) Pilih Jenis (Belanja Tunai / Belanja Bank / Tarik Tunai SP2D / Dana Masuk Bank), (2) Isi Tanggal, Nama Toko & Uraian, (3) Isi Nominal. Nomor bukti dan Jenis Biaya otomatis diisi di balik layar dan dapat dibuka kapan saja di "Detail Tambahan (Opsional)".',
+        title: '1. Langkah 1 & 2 — Pilih Jenis, Tanggal, Toko/Penerima & Uraian',
+        desc: 'Saat membuka INPUT TRANSAKSI, pilih jenis transaksi (Belanja Tunai / Belanja Bank / Tarik Tunai SP2D / Dana Masuk Bank), pilih tanggal (tersedia tombol cepat Hari Ini / Kemarin / Tutup Buku), lalu isi Nama Toko/Penerima dan Uraian. Saran riwayat transaksi lama otomatis muncul agar tidak perlu mengetik ulang.',
       },
       {
-        title: '2. Pajak Otomatis 1-Klik di Input Manual (> Rp2 Juta / Konsumsi / Jasa)',
+        title: '2. Langkah 3 — Isi Nominal atau "+ Tambah Rincian Barang"',
+        desc: 'Masukkan total nominal transaksi langsung, atau klik "+ Tambah Rincian Barang" untuk menginput item nota satu per satu (beserta jumlah/satuan/harga satuan) sekaligus menentukan apakah harga sudah termasuk pajak atau perlu ditambah PPN/PBJT di atasnya.',
+      },
+      {
+        title: '3. Pajak Otomatis 1-Klik (> Rp2 Juta / Konsumsi / Jasa)',
         desc: 'Jika Anda mengetik belanja material/alat > Rp2.000.000, konsumsi rapat (PBJT 10%), atau jasa perencana/pengawas (PPh 4(2) 3,5%), kotak "Hitung & Catat Pajak Otomatis ke Buku Pajak" langsung muncul. Pilih apakah nominal nota "Sudah Termasuk Pajak (Bruto)" atau "Tambah Pajak di Atasnya (DPP)" serta status setornya ("Belum Setor" / "Sudah Setor").',
       },
       {
-        title: '3. Deteksi Cerdas di Belakang Layar',
-        desc: 'Sistem otomatis memilihkan Jenis Biaya (Bahan/Upah/Alat/Operasional) dan prefix Nomor Bukti (KW/NT/SPL/TF/SP2D), serta memberi penanda khusus bila belanja bebas pungut pajak (seperti pasir/batu lokal murni, nota s.d. Rp2 juta, belanja via SIPLah, atau upah tukang).',
-      },
-      {
-        title: '4. Mode Lengkap & Template Cepat Format Dinas 2026',
-        desc: 'Klik tab "Mode Lengkap & Template Dinas" di bagian atas modal bila ingin mengakses ke-10 tombol template resmi Dinas (Material > 2Jt, Konsumsi PBJT, Jasa Konstruksi, Upah Periode, Upah Harian 0%, SIPLah, Nota < 2Jt, Tarik Tunai CEK, Dana Masuk TF) atau menyisipkan nomor kuitansi (+1).',
+        title: '4. Deteksi Cerdas & Detail Tambahan (Opsional)',
+        desc: 'Sistem otomatis memilihkan Jenis Biaya (Bahan/Upah/Alat/Operasional) dan prefix Nomor Bukti (KW/NT/SPL/TF/SP2D), serta memberi penanda bebas pajak untuk pasir/batu lokal murni, nota s.d. Rp2 juta, belanja SIPLah, atau upah tukang. Buka "Detail Tambahan (Opsional)" bila ingin mengubah Nomor Bukti, menyisipkan nomor (+1), atau menyesuaikan Jenis Biaya secara manual.',
       },
     ],
     features: [
@@ -127,12 +127,12 @@ const GUIDE_SECTIONS: GuideSection[] = [
         detail: 'Pada Pajak Otomatis 1-Klik, opsi default adalah "Sudah Termasuk Pajak" (agar nilai belanja BKU tidak membengkak mendadak) dan "Belum Setor" (agar kas belum terpotong sebelum pajak benar-benar disetor).',
       },
       {
-        name: 'Edit Belanja Rincian Nota Aman & Sinkron Pajak',
-        detail: 'Saat mengedit atau menghapus 1 item kecil dari nota yang sudah mengandung DPP + PPN/PBJT, sistem menjaga perhitungan pajak proporsional dan otomatis menyinkronkan nominal pajak "Belum Setor" terkait di BKU Pajak.',
+        name: 'Edit Belanja & Rincian Nota Sinkron Pajak',
+        detail: 'Saat menekan ikon Edit (pensil) pada baris transaksi lama untuk mengubah nominal, item barang, atau metode pembayaran, form Edit lengkap otomatis terbuka dan menyinkronkan nominal pajak "Belum Setor" terkait di BKU Pajak secara proporsional.',
       },
       {
-        name: 'Auto-Fill Riwayat & Rincian Nota',
-        detail: 'Mengetik ulang uraian atau nama barang yang pernah diinput otomatis memunculkan saran penerima, satuan, dan harga satuan sebelumnya.',
+        name: 'Auto-Fill Riwayat & Sisipkan Nomor Bukti (+1)',
+        detail: 'Mengetik ulang uraian atau nama barang yang pernah diinput otomatis memunculkan saran penerima dan harga satuan, serta tersedia opsi sisip nomor kuitansi (+1) di Detail Tambahan.',
       },
     ],
     tips: [
@@ -141,7 +141,7 @@ const GUIDE_SECTIONS: GuideSection[] = [
     ],
     actionLabel: 'Buka Form Input Transaksi',
     targetModal: 'transaction',
-    keywords: ['input', 'ringkas', 'lengkap', 'template dinas', 'pajak otomatis', 'bruto', 'dpp', 'pasir', 'siplah', 'deteksi cerdas', 'edit nota'],
+    keywords: ['input', '3 langkah', 'pajak otomatis', 'bruto', 'dpp', 'pasir', 'siplah', 'deteksi cerdas', 'edit nota', 'rincian barang', 'detail tambahan', 'sisipkan kw'],
   },
   {
     id: 'bku',
@@ -179,8 +179,12 @@ const GUIDE_SECTIONS: GuideSection[] = [
         detail: 'Mengatur apakah mutasi penarikan uang dari bank (CEK/SP2D) ditampilkan di BKU Umum atau hanya di BK Bank & BKU Tunai sesuai standar pemeriksa daerah.',
       },
       {
+        name: 'Urutan Otomatis Belanja -> Pungutan -> Setor',
+        detail: 'Setiap transaksi belanja di BKU Umum, BKU Tunai, dan BK Bank selalu diikuti langsung oleh Pungutan pajaknya lalu Setorannya (bila disetor di hari yang sama), tetap tertata rapi meski nomor kuitansi digeser, ditukar, atau diurutkan ulang.',
+      },
+      {
         name: 'Ganti & Urutkan Nomor Bukti',
-        detail: 'Menyisipkan nomor bukti di tengah urutan dan menggeser nomor berikutnya (+1) secara otomatis, menukar 2 nomor bukti, atau menyelaraskan tanggal BKU.',
+        detail: 'Menyisipkan nomor bukti di tengah urutan dan menggeser nomor berikutnya (+1) secara otomatis, menukar 2 nomor bukti, atau menyelaraskan tanggal BKU sekaligus menyinkronkan nomor bukti pada pajak pungutannya.',
       },
       {
         name: 'Rapikan Format Dinas (Dengan Pratinjau Saldo)',
@@ -197,7 +201,7 @@ const GUIDE_SECTIONS: GuideSection[] = [
     ],
     actionLabel: 'Buka BK Umum',
     targetTab: 'bku',
-    keywords: ['bku', 'bk umum', 'umum', 'centang', 'kotak centang', 'checklist', 'pilih semua', 'tarik tunai', 'rapikan', 'undo', 'redo', 'restore', 'urutkan', 'excel'],
+    keywords: ['bku', 'bk umum', 'umum', 'centang', 'kotak centang', 'checklist', 'pilih semua', 'tarik tunai', 'rapikan', 'undo', 'redo', 'restore', 'urutkan', 'excel', 'urutan pajak', 'pungutan', 'setor'],
   },
   {
     id: 'bku-tunai',
@@ -253,7 +257,7 @@ const GUIDE_SECTIONS: GuideSection[] = [
     steps: [
       {
         title: '1. Input Dana Bantuan Masuk (Debet Bank)',
-        desc: 'Gunakan jenis "Dana Masuk Bank" di Mode Ringkas atau template "Dana Masuk (TF)" dengan metode Bank. Nominal ini menjadi sumber saldo awal/dana rekening bank sekolah.',
+        desc: 'Gunakan jenis "Dana Masuk Bank" pada form input transaksi. Nominal ini menjadi sumber saldo awal/dana rekening bank sekolah.',
       },
       {
         title: '2. Input Penarikan Tunai ke Kas (Kredit Bank -> Debet Tunai)',
@@ -580,7 +584,7 @@ export const GuideModal: React.FC = () => {
                 </span>
               </div>
               <p className="text-xs text-purple-200 mt-0.5">
-                Panduan lengkap termasuk Input Ringkas 3 Langkah, Pajak Otomatis 1-Klik, Kotak Centang BKU, Sisa Kas Bersih &amp; Backup Data.
+                Panduan lengkap termasuk Input 3 Langkah, Pajak Otomatis 1-Klik, Kotak Centang BKU, Sisa Kas Bersih &amp; Backup Data.
               </p>
             </div>
           </div>
@@ -602,7 +606,7 @@ export const GuideModal: React.FC = () => {
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari panduan (misal: input ringkas, pajak otomatis, kotak centang, sisa kas bersih, laptop lain)..."
+              placeholder="Cari panduan (misal: 3 langkah, pajak otomatis, kotak centang, sisa kas bersih, laptop lain)..."
               className="w-full pl-9 pr-8 py-2 text-xs sm:text-sm bg-white border border-purple-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-amber-400 text-slate-900 placeholder:text-slate-400"
             />
             {searchQuery && (
@@ -737,23 +741,23 @@ export const GuideModal: React.FC = () => {
               <div className="bg-amber-50 border-2 border-amber-300 rounded-2xl p-4 space-y-2.5">
                 <div className="flex items-center gap-2 text-purple-950 font-black text-xs sm:text-sm">
                   <Zap className="w-4 h-4 text-amber-600" />
-                  <span>Ringkasan Kapan Memakai Mode Ringkas vs Mode Lengkap</span>
+                  <span>Ringkasan Alur Input Baru vs Edit Transaksi</span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-800">
                   <div className="bg-white rounded-xl p-3 border border-amber-200">
                     <div className="font-extrabold text-purple-950 mb-1">
-                      Pakai Mode Input Ringkas (3 Langkah)
+                      Input Transaksi Baru (Form 3 Langkah)
                     </div>
                     <p className="text-slate-700 leading-relaxed">
-                      Cocok untuk input cepat harian: belanja toko &gt; Rp2 juta (pajak otomatis 1-klik), konsumsi PBJT 10%, nota kecil, pasir/batu bebas pajak, tarik tunai, maupun dana masuk.
+                      Langsung isi Jenis, Tanggal/Toko/Uraian, dan Nominal (atau klik + Tambah Rincian Barang). Pajak Otomatis 1-Klik dan Detail Tambahan (No. Bukti/Sisip KW/Jenis Biaya) tersedia dalam satu form yang sama.
                     </p>
                   </div>
                   <div className="bg-white rounded-xl p-3 border border-amber-200">
                     <div className="font-extrabold text-purple-950 mb-1">
-                      Pakai Mode Lengkap &amp; Template Dinas
+                      Edit Transaksi Lama (Ikon Pensil di BKU)
                     </div>
                     <p className="text-slate-700 leading-relaxed">
-                      Cocok jika ingin merangkai kalimat resmi Dinas lengkap, mengisi nomor Faktur/NTPN sekaligus, menghitung upah harian/periode otomatis, atau menyisipkan nomor kuitansi (+1).
+                      Klik ikon Edit pada baris transaksi untuk membuka tampilan edit lengkap beserta daftar sub-item nota, perubahan metode Tunai/Bank, dan penyesuaian pajak otomatis.
                     </p>
                   </div>
                 </div>

@@ -452,6 +452,103 @@ function matchDetectedTaxNominal(
   return matched ? matched.nominal : null;
 }
 
+/**
+ * Menjaga metadata baris pajak yang tertaut (terutama Pungutan/Potongan & Nihil)
+ * agar tanggal, nomorBukti (KW-xxx), dan metodeSumber (BANK/TUNAI) selalu sinkron
+ * dengan transaksi belanjanya saat terjadi geser nomor, tukar nomor, sisip BKU, atau edit.
+ * Baris Setoran (BPN/BPD) tetap mempertahankan nomor bukti & tanggal setornya sendiri.
+ */
+function syncLinkedTaxMetadataWithTransactions(
+  transactions: Transaction[],
+  pajakRows: PajakRowItem[]
+): PajakRowItem[] {
+  if (!Array.isArray(pajakRows) || pajakRows.length === 0) return pajakRows;
+  if (!Array.isArray(transactions) || transactions.length === 0) return pajakRows;
+
+  const txById = new Map<string, Transaction>();
+  const txByBukti = new Map<string, Transaction[]>();
+  transactions.forEach((tx) => {
+    txById.set(tx.id, tx);
+    const no = (tx.nomorBukti || '').trim();
+    if (no) {
+      const arr = txByBukti.get(no) || [];
+      arr.push(tx);
+      txByBukti.set(no, arr);
+    }
+  });
+
+  let changed = false;
+  const synced = pajakRows.map((p) => {
+    const uLower = (p.uraian || '').toLowerCase();
+    if (!p.linkedTxId && uLower.includes('saldo awal')) {
+      return p;
+    }
+
+    let parentTx = p.linkedTxId ? txById.get(p.linkedTxId) : undefined;
+    let resolvedLinkedTxId = p.linkedTxId;
+
+    // Pulihkan tautan jika baris pungutan/induk belum memiliki linkedTxId yang valid
+    if (!parentTx && p.nomorBukti) {
+      const trimmedNo = p.nomorBukti.trim();
+      const candidates = txByBukti.get(trimmedNo);
+      const isNonSetor =
+        p.penerimaan > 0 || Boolean(p.isNihilTax) || !p.isTaxRow;
+      if (isNonSetor && candidates && candidates.length === 1) {
+        parentTx = candidates[0];
+        resolvedLinkedTxId = parentTx.id;
+      }
+    }
+
+    if (!parentTx) return p;
+
+    const nextMetode: 'BANK' | 'TUNAI' =
+      parentTx.metode === 'BANK' ? 'BANK' : 'TUNAI';
+    const isSetorRow =
+      Boolean(p.isTaxRow) && p.pengeluaran > 0 && (p.penerimaan || 0) === 0;
+
+    if (isSetorRow) {
+      if (
+        p.metodeSumber === nextMetode &&
+        p.linkedTxId === resolvedLinkedTxId
+      ) {
+        return p;
+      }
+      changed = true;
+      return {
+        ...p,
+        linkedTxId: resolvedLinkedTxId,
+        metodeSumber: nextMetode,
+      };
+    }
+
+    const nextTanggal = formatToSlashDate(parentTx.tanggal || p.tanggal || '');
+    const nextNoBukti =
+      parentTx.nomorBukti && parentTx.nomorBukti.trim().length > 0
+        ? parentTx.nomorBukti
+        : p.nomorBukti;
+
+    if (
+      p.linkedTxId === resolvedLinkedTxId &&
+      p.metodeSumber === nextMetode &&
+      p.tanggal === nextTanggal &&
+      p.nomorBukti === nextNoBukti
+    ) {
+      return p;
+    }
+
+    changed = true;
+    return {
+      ...p,
+      linkedTxId: resolvedLinkedTxId,
+      metodeSumber: nextMetode,
+      tanggal: nextTanggal,
+      nomorBukti: nextNoBukti,
+    };
+  });
+
+  return changed ? synced : pajakRows;
+}
+
 export const useLpjStore = create<LpjState>()(
   persist(
     (set) => ({
@@ -725,7 +822,10 @@ export const useLpjStore = create<LpjState>()(
 
           return {
             transactions: nextTransactions,
-            pajakRows: nextPajakRows,
+            pajakRows: syncLinkedTaxMetadataWithTransactions(
+              nextTransactions,
+              nextPajakRows
+            ),
             undoSnapshots,
             redoSnapshots: [],
             isRapikanModalOpen: false,
@@ -737,46 +837,53 @@ export const useLpjStore = create<LpjState>()(
           if (!data || !data.profile || !Array.isArray(data.transactions)) {
             return false;
           }
-          set((state) => ({
-            undoSnapshots: pushUndoSnapshot(
-              state,
-              `Sebelum Restore JSON (${data.profile.namaSekolah || 'Backup'})`
-            ),
-            redoSnapshots: [],
-            profile: {
-              ...INITIAL_PROFILE,
-              ...data.profile,
-              tanggalTutupBuku: formatToSlashDate(
-                data.profile.tanggalTutupBuku || INITIAL_PROFILE.tanggalTutupBuku
-              ),
-            },
-            transactions: data.transactions.map((tx: any) => ({
+          set((state) => {
+            const restoredTxs = data.transactions.map((tx: any) => ({
               ...tx,
               tanggal: formatToSlashDate(tx.tanggal || ''),
-            })),
-            pajakRows:
+            }));
+            const rawRestoredPajak =
               Array.isArray(data.pajakRows) && data.pajakRows.length > 0
                 ? data.pajakRows.map((r: any) => ({
                     ...r,
                     tanggal: formatToSlashDate(r.tanggal || ''),
                   }))
                 : data.transactions.length > 0
-                ? generatePajakRowsFromTransactions(data.transactions)
-                : [],
-            bangunanList:
-              Array.isArray(data.bangunanList) && data.bangunanList.length > 0
-                ? data.bangunanList
-                : EMPTY_BANGUNAN_LIST,
-            selectedBangunanId: data.bangunanList?.[0]?.id || 'bangunan-1',
-            absenTukangList:
-              Array.isArray(data.absenTukangList) && data.absenTukangList.length > 0
-                ? data.absenTukangList
-                : createEmptyAbsenData(data.profile.namaSekolah || '', ''),
-            selectedAbsenWeekId: data.absenTukangList?.[0]?.id || 'absen-minggu-4',
-            customBahanList: Array.isArray(data.customBahanList) ? data.customBahanList : [],
-            isBlankReset: false,
-            isBackupModalOpen: false,
-          }));
+                ? generatePajakRowsFromTransactions(restoredTxs)
+                : [];
+            return {
+              undoSnapshots: pushUndoSnapshot(
+                state,
+                `Sebelum Restore JSON (${data.profile.namaSekolah || 'Backup'})`
+              ),
+              redoSnapshots: [],
+              profile: {
+                ...INITIAL_PROFILE,
+                ...data.profile,
+                tanggalTutupBuku: formatToSlashDate(
+                  data.profile.tanggalTutupBuku || INITIAL_PROFILE.tanggalTutupBuku
+                ),
+              },
+              transactions: restoredTxs,
+              pajakRows: syncLinkedTaxMetadataWithTransactions(
+                restoredTxs,
+                rawRestoredPajak
+              ),
+              bangunanList:
+                Array.isArray(data.bangunanList) && data.bangunanList.length > 0
+                  ? data.bangunanList
+                  : EMPTY_BANGUNAN_LIST,
+              selectedBangunanId: data.bangunanList?.[0]?.id || 'bangunan-1',
+              absenTukangList:
+                Array.isArray(data.absenTukangList) && data.absenTukangList.length > 0
+                  ? data.absenTukangList
+                  : createEmptyAbsenData(data.profile.namaSekolah || '', ''),
+              selectedAbsenWeekId: data.absenTukangList?.[0]?.id || 'absen-minggu-4',
+              customBahanList: Array.isArray(data.customBahanList) ? data.customBahanList : [],
+              isBlankReset: false,
+              isBackupModalOpen: false,
+            };
+          });
           return true;
         } catch {
           return false;
@@ -988,6 +1095,7 @@ export const useLpjStore = create<LpjState>()(
             ),
             redoSnapshots: [],
             transactions: allTxs,
+            pajakRows: syncLinkedTaxMetadataWithTransactions(allTxs, state.pajakRows),
             isTransactionModalOpen: false,
             transactionToEdit: null,
           };
@@ -1058,6 +1166,11 @@ export const useLpjStore = create<LpjState>()(
               tr.metodeSumber || (normalizedTxData.metode === 'BANK' ? 'BANK' : 'TUNAI'),
           }));
 
+          const mergedPajakRows =
+            appendedTaxRows.length > 0
+              ? [...state.pajakRows, ...appendedTaxRows]
+              : state.pajakRows;
+
           return {
             undoSnapshots: pushUndoSnapshot(
               state,
@@ -1065,10 +1178,7 @@ export const useLpjStore = create<LpjState>()(
             ),
             redoSnapshots: [],
             transactions: allTxs,
-            pajakRows:
-              appendedTaxRows.length > 0
-                ? [...state.pajakRows, ...appendedTaxRows]
-                : state.pajakRows,
+            pajakRows: syncLinkedTaxMetadataWithTransactions(allTxs, mergedPajakRows),
             isTransactionModalOpen: false,
             transactionToEdit: null,
           };
@@ -1551,7 +1661,7 @@ export const useLpjStore = create<LpjState>()(
             ),
             redoSnapshots: [],
             transactions: allTxs,
-            pajakRows: nextPajakRows,
+            pajakRows: syncLinkedTaxMetadataWithTransactions(allTxs, nextPajakRows),
             isTransactionModalOpen: false,
             transactionToEdit: null,
           };
@@ -1638,6 +1748,10 @@ export const useLpjStore = create<LpjState>()(
             ),
             redoSnapshots: [],
             transactions: newTransactions,
+            pajakRows: syncLinkedTaxMetadataWithTransactions(
+              newTransactions,
+              state.pajakRows
+            ),
           };
         }),
 
@@ -1680,6 +1794,10 @@ export const useLpjStore = create<LpjState>()(
             ),
             redoSnapshots: [],
             transactions: newTransactions,
+            pajakRows: syncLinkedTaxMetadataWithTransactions(
+              newTransactions,
+              state.pajakRows
+            ),
           };
         }),
 
@@ -1699,15 +1817,20 @@ export const useLpjStore = create<LpjState>()(
             const updated = state.transactions.map((t) =>
               t.id === targetTxId ? { ...t, nomorBukti: newNomorBukti } : t
             );
+            const finalTxs = sortChronologically
+              ? sortTransactionsChronologically(updated)
+              : updated;
             return {
               undoSnapshots: pushUndoSnapshot(
                 state,
                 `Sisipkan / Ubah No. Bukti (${newNomorBukti})`
               ),
               redoSnapshots: [],
-              transactions: sortChronologically
-                ? sortTransactionsChronologically(updated)
-                : updated,
+              transactions: finalTxs,
+              pajakRows: syncLinkedTaxMetadataWithTransactions(
+                finalTxs,
+                state.pajakRows
+              ),
             };
           }
 
@@ -1759,6 +1882,10 @@ export const useLpjStore = create<LpjState>()(
             ),
             redoSnapshots: [],
             transactions: updatedList,
+            pajakRows: syncLinkedTaxMetadataWithTransactions(
+              updatedList,
+              state.pajakRows
+            ),
           };
         }),
 
@@ -1792,10 +1919,16 @@ export const useLpjStore = create<LpjState>()(
             return tx;
           });
 
+          const nextTxs = sortTransactionsChronologically(harmonized);
+
           return {
             undoSnapshots: pushUndoSnapshot(state, 'Selaraskan Tanggal BKU'),
             redoSnapshots: [],
-            transactions: sortTransactionsChronologically(harmonized),
+            transactions: nextTxs,
+            pajakRows: syncLinkedTaxMetadataWithTransactions(
+              nextTxs,
+              state.pajakRows
+            ),
           };
         }),
 
@@ -1846,6 +1979,10 @@ export const useLpjStore = create<LpjState>()(
             undoSnapshots: pushUndoSnapshot(state, 'Urutkan Ulang Nomor BKU'),
             redoSnapshots: [],
             transactions: newTransactions,
+            pajakRows: syncLinkedTaxMetadataWithTransactions(
+              newTransactions,
+              state.pajakRows
+            ),
           };
         }),
 
@@ -2737,6 +2874,12 @@ export const useLpjStore = create<LpjState>()(
                 }))
               : [];
           }
+          if (Array.isArray(persistedState.transactions) && Array.isArray(persistedState.pajakRows)) {
+            persistedState.pajakRows = syncLinkedTaxMetadataWithTransactions(
+              persistedState.transactions,
+              persistedState.pajakRows
+            );
+          }
           if (!Array.isArray(persistedState.bangunanList) || persistedState.bangunanList.length === 0) {
             persistedState.bangunanList = isBlankReset ? EMPTY_BANGUNAN_LIST : INITIAL_BANGUNAN_LIST;
           }
@@ -2869,6 +3012,12 @@ export const useLpjStore = create<LpjState>()(
                   tanggal: formatToSlashDate(r.tanggal || ''),
                 }))
               : [];
+          }
+          if (Array.isArray(state.transactions) && Array.isArray(state.pajakRows)) {
+            state.pajakRows = syncLinkedTaxMetadataWithTransactions(
+              state.transactions,
+              state.pajakRows
+            );
           }
           if (!Array.isArray(state.bangunanList) || state.bangunanList.length === 0) {
             state.bangunanList = isBlankReset ? EMPTY_BANGUNAN_LIST : INITIAL_BANGUNAN_LIST;

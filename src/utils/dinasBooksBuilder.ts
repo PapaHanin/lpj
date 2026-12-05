@@ -155,10 +155,14 @@ function buildSortedLedgerRows(
     return src === bookType;
   });
 
+  // Peta ID seluruh transaksi agar baris pajak yang sudah tertaut ke transaksi tertentu
+  // tidak pernah "dibajak" oleh transaksi lain hanya karena nomor bukti sempat sama/tergeser.
+  const allTxIdSet = new Set(allTransactions.map((tx) => tx.id));
+
   // Kelompokkan event berdasarkan sortDate agar setor pajak di tanggal berbeda muncul kronologis
   type DatedBlock = {
     sortDate: string;
-    orderRank: number; // 0=funding, 1=tarik, 2=setor_pajak_lain_hari, 3=belanja+pajak_hari_sama
+    orderRank: number; // 0=funding, 1=tarik, 2=setor_pajak_lain_hari, 3=belanja+pajak, 4=pungutan_tanpa_induk
     seqNum: number;
     tieBreak: string;
     rows: UnifiedDinasRow[];
@@ -319,32 +323,43 @@ function buildSortedLedgerRows(
       });
     }
 
-    // Tempelkan baris pajak yang terjadi di tanggal yang sama dengan transaksi ini tepat di bawahnya
-    const linkedSameDayTaxes = relevantTaxes.filter((p) => {
+    // Tempelkan baris pajak milik transaksi ini tepat di bawah kwitansi belanjanya:
+    // Urutan wajib: Belanja -> Pungutan/Potongan -> Setor (jika sudah setor di tanggal yang sama).
+    const linkedTaxesForTx = relevantTaxes.filter((p) => {
       if (usedTaxIds.has(p.id)) return false;
-      const isLinked =
-        (p.linkedTxId && p.linkedTxId === t.id) ||
-        (t.nomorBukti && p.nomorBukti && p.nomorBukti.trim() === t.nomorBukti.trim());
+      const hasValidLinkedTx = Boolean(p.linkedTxId && allTxIdSet.has(p.linkedTxId));
+      const isLinked = hasValidLinkedTx
+        ? p.linkedTxId === t.id
+        : Boolean(t.nomorBukti && p.nomorBukti && p.nomorBukti.trim() === t.nomorBukti.trim());
       if (!isLinked) return false;
+
       const pSortDate = indonesianDateToIso(p.tanggal) || sortDate;
-      return pSortDate === sortDate;
+      if (p.penerimaan > 0) {
+        // Pungutan pajak yang sudah tertaut ke kwitansi belanja selalu mengikuti tepat di bawah belanjanya
+        return hasValidLinkedTx ? true : pSortDate === sortDate;
+      }
+      // Setor pajak yang tanggal setornya sama (atau lebih awal akibat pergeseran tanggal) ditempel di bawah pungutannya.
+      // Jika disetor di tanggal berikutnya (pSortDate > sortDate), muncul kronologis pada tanggal setornya.
+      return hasValidLinkedTx ? pSortDate <= sortDate : pSortDate === sortDate;
     });
 
-    if (linkedSameDayTaxes.length > 0) {
+    if (linkedTaxesForTx.length > 0) {
       // Pungutan/Potongan dulu, baru Setor (jika disetor di hari yang sama)
-      const pungutan = linkedSameDayTaxes.filter((p) => p.penerimaan > 0);
-      const setoran = linkedSameDayTaxes.filter((p) => p.pengeluaran > 0);
+      const pungutan = linkedTaxesForTx.filter((p) => p.penerimaan > 0);
+      const setoran = linkedTaxesForTx
+        .filter((p) => p.pengeluaran > 0)
+        .sort((a, b) => extractBuktiSeq(a.nomorBukti) - extractBuktiSeq(b.nomorBukti));
 
       pungutan.forEach((pRow) => {
         usedTaxIds.add(pRow.id);
         blockRows.push({
           id: `pjk-in-${pRow.id}`,
           no: 0,
-          tanggal: formatToShortSlashDate(pRow.tanggal),
-          tanggalFull: formatToSlashDate(pRow.tanggal),
+          tanggal: tDateShort,
+          tanggalFull: tDateFull,
           sortDate,
           uraian: pRow.uraian,
-          nomorBukti: pRow.nomorBukti || t.nomorBukti || '-',
+          nomorBukti: t.nomorBukti || pRow.nomorBukti || '-',
           penerimaan: pRow.penerimaan,
           pengeluaran: 0,
           saldo: 0,
@@ -357,11 +372,13 @@ function buildSortedLedgerRows(
 
       setoran.forEach((pRow) => {
         usedTaxIds.add(pRow.id);
+        const pSortDate = indonesianDateToIso(pRow.tanggal) || sortDate;
+        const useTxDate = pSortDate < sortDate;
         blockRows.push({
           id: `pjk-out-${pRow.id}`,
           no: 0,
-          tanggal: formatToShortSlashDate(pRow.tanggal),
-          tanggalFull: formatToSlashDate(pRow.tanggal),
+          tanggal: useTxDate ? tDateShort : formatToShortSlashDate(pRow.tanggal),
+          tanggalFull: useTxDate ? tDateFull : formatToSlashDate(pRow.tanggal),
           sortDate,
           uraian: pRow.uraian,
           nomorBukti: pRow.nomorBukti || 'BPN-001',
@@ -434,7 +451,7 @@ function buildSortedLedgerRows(
       if (rowsForTax.length > 0) {
         blocks.push({
           sortDate: pSortDate,
-          orderRank: pRow.pengeluaran > 0 ? 2 : 3,
+          orderRank: pRow.pengeluaran > 0 ? 2 : 4,
           seqNum: extractBuktiSeq(pRow.nomorBukti),
           tieBreak: pRow.id,
           rows: rowsForTax,
