@@ -113,8 +113,8 @@ const GUIDE_SECTIONS: GuideSection[] = [
         desc: 'Masukkan total nominal transaksi langsung, atau klik "+ Tambah Rincian Barang" untuk menginput item nota satu per satu (beserta jumlah/satuan/harga satuan) sekaligus menentukan apakah harga sudah termasuk pajak atau perlu ditambah PPN/PBJT di atasnya.',
       },
       {
-        title: '3. Pajak Otomatis 1-Klik (> Rp2 Juta / Konsumsi / Jasa)',
-        desc: 'Jika Anda mengetik belanja material/alat > Rp2.000.000, konsumsi rapat (PBJT 10%), atau jasa perencana/pengawas (PPh 4(2) 3,5%), kotak "Hitung & Catat Pajak Otomatis ke Buku Pajak" langsung muncul. Pilih apakah nominal nota "Sudah Termasuk Pajak (Bruto)" atau "Tambah Pajak di Atasnya (DPP)" serta status setornya ("Belum Setor" / "Sudah Setor").',
+        title: '3. Pajak Otomatis 1-Klik (> Rp2 Juta / Konsumsi / Jasa / Honor P2SP ASN)',
+        desc: 'Jika Anda mengetik belanja material/alat > Rp2.000.000, konsumsi rapat (PBJT 10%), jasa perencana/pengawas (PPh 4(2) 3,5%), atau Honorarium P2SP ASN/PNS (tulis "Gol 3D"/"Gol III" untuk PPh 21 5%, "Gol IV" untuk 15%, "Gol I/II" untuk 0%, atau "Non-PNS" untuk 2,5%), kotak "Hitung & Catat Pajak Otomatis ke Buku Pajak" langsung muncul. Pilih status setornya ("Belum Setor" / "Sudah Setor") dan sistem mencatat potongannya otomatis.',
       },
       {
         title: '4. Deteksi Cerdas & Detail Tambahan (Opsional)',
@@ -136,12 +136,13 @@ const GUIDE_SECTIONS: GuideSection[] = [
       },
     ],
     tips: [
+      'Untuk honorarium panitia P2SP ASN/PNS (misal "Honor P2SP ASN Gol 3D" atau "Honor Panitia P2SP Gol. III/d"), selalu cantumkan kata "Honor" dan golongannya ("Gol 3D" / "Gol III" = 5%, "Gol IV" = 15%, "Gol I/II" = 0%) agar PPh 21 Final terbaca otomatis.',
       'Untuk belanja pasir atau batu kali murni di atas Rp2 juta, deteksi cerdas otomatis menandainya bebas PPN & PPh 22 sehingga Anda tidak perlu bingung mematikan pajak manual.',
       'Jika ingin menambahkan atau mengubah item pada transaksi lama yang sudah ada pajaknya, gunakan tombol Edit di baris transaksi — sistem akan menghitung ulang DPP + pajak serta memperbarui pajak Belum Setor secara otomatis.',
     ],
     actionLabel: 'Buka Form Input Transaksi',
     targetModal: 'transaction',
-    keywords: ['input', '3 langkah', 'pajak otomatis', 'bruto', 'dpp', 'pasir', 'siplah', 'deteksi cerdas', 'edit nota', 'rincian barang', 'detail tambahan', 'sisipkan kw'],
+    keywords: ['input', '3 langkah', 'pajak otomatis', 'bruto', 'dpp', 'pasir', 'siplah', 'deteksi cerdas', 'edit nota', 'rincian barang', 'detail tambahan', 'sisipkan kw', 'honor', 'p2sp', 'asn', 'gol 3d', 'gol iii', 'pph 21'],
   },
   {
     id: 'bku',
@@ -296,7 +297,7 @@ const GUIDE_SECTIONS: GuideSection[] = [
     steps: [
       {
         title: '1. Pahami Rumus & Tarif Pajak Resmi di Aplikasi',
-        desc: 'PPN 11% dihitung dari DPP (DPP × 11%, atau dari nilai bruto = Bruto × 11 / 111). PPh Pasal 22 (1,5%) = DPP × 1,5%. PPh Pasal 23 sewa/jasa = 2%. PPh Pasal 4(2) konstruksi/konsultan = 1,75% / 3,5% / 4%. PPh 21 = 0,5% / 2,5% / 5% / 15%. Pajak Daerah / PBJT Konsumsi = 10% dari DPP (Bruto × 10 / 110).',
+        desc: 'PPN 11% dihitung dari DPP (DPP × 11%, atau dari nilai bruto = Bruto × 11 / 111). PPh Pasal 22 (1,5%) = DPP × 1,5%. PPh Pasal 23 sewa/jasa = 2%. PPh Pasal 4(2) konstruksi/konsultan = 1,75% / 3,5% / 4%. PPh 21 = Honor PNS Gol I/II (0%), Non-PNS/Tenaga Ahli (2,5%), Honor PNS/ASN Gol III (5% Final), Honor PNS/ASN Gol IV (15% Final). Pajak Daerah / PBJT Konsumsi = 10% dari DPP (Bruto × 10 / 110).',
       },
       {
         title: '2. Gunakan Tombol Centang Status Setor Pajak',
@@ -327,7 +328,7 @@ const GUIDE_SECTIONS: GuideSection[] = [
     ],
     actionLabel: 'Buka BKU Pajak',
     targetTab: 'bku-pajak',
-    keywords: ['pajak', 'ppn', 'pph', 'pbjt', 'pajak daerah', 'setor', 'belum setor', 'ntpn', 'centang', '11%', '10%', 'saldo awal', 'sinkron'],
+    keywords: ['pajak', 'ppn', 'pph', 'pph 21', 'honor', 'p2sp', 'asn', 'gol 3d', 'gol iii', 'gol iv', 'pbjt', 'pajak daerah', 'setor', 'belum setor', 'ntpn', 'centang', '11%', '10%', 'saldo awal', 'sinkron'],
   },
   {
     id: 'kwitansi',

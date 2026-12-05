@@ -426,6 +426,7 @@ export interface DetectedTaxItem {
  * Upah tukang swakelola dikecualikan dari BKU Pajak (Pajak = Rp 0).
  */
 export function isUpahTukang(t: Transaction): boolean {
+  if (detectHonorP2spTaxProfile(t.uraian).matched) return false;
   if (t.jenisBiaya === 'Upah' || (t.jenisBiaya as string) === 'UPAH') return true;
   const penerima = (t.penerima || '').toLowerCase();
   if (
@@ -475,6 +476,129 @@ export function isPasirOrBatuItem(itemName: string): boolean {
     'galian c',
   ];
   return exemptKeywords.some((k) => n.includes(k));
+}
+
+export type HonorP2spProfileKind =
+  | 'NONE'
+  | 'PNS_GOL_4'
+  | 'PNS_GOL_3'
+  | 'PNS_GOL_1_2'
+  | 'NON_PNS'
+  | 'NEEDS_GOLONGAN';
+
+export interface HonorP2spTaxProfile {
+  matched: boolean;
+  kind: HonorP2spProfileKind;
+  persen: number;
+  shortGol: string;
+  label: string;
+}
+
+/**
+ * Mendeteksi transaksi Honorarium P2SP / Panitia / Tim Teknis / Narasumber beserta tarif PPh 21 Final ASN/PNS
+ * (PP 80/2010 & PMK 262/2010):
+ * - PNS / ASN Golongan IV (IV/a-e, 4a-4e, Gol 4): PPh 21 Final 15%
+ * - PNS / ASN Golongan III (III/a-d, 3a-3d, Gol 3): PPh 21 Final 5%
+ * - PNS / ASN Golongan I & II (I/II, 1a-2d, Gol 1/2): 0% (bebas potong PPh 21)
+ * - Non-PNS / Honorer / Tenaga Ahli / Fasilitator: PPh 21 2,5% (5% x 50%)
+ */
+export function detectHonorP2spTaxProfile(uraian?: string): HonorP2spTaxProfile {
+  const uLower = (uraian || '').toLowerCase().trim();
+  if (!uLower) {
+    return { matched: false, kind: 'NONE', persen: 0, shortGol: '', label: '' };
+  }
+
+  const hasHonorKeyword = /\b(?:honor(?:arium)?|insentif|vakasi|uang\s+saku)\b/i.test(uLower);
+  const hasNonHonorItemKeyword =
+    /\b(?:perencana|pengawas|konsultan|rapat|konsumsi|snack|makan|minum|atk|spanduk|semen|pasir|batu|kayu|besi|cat|seng|keramik|pipa|triplek|sewa|borongan|tukang|upah)\b/i.test(
+      uLower
+    );
+  const hasP2spContext = /\bp2sp\b/i.test(uLower) && !hasNonHonorItemKeyword;
+  const hasGolonganKeyword =
+    /(?:\bgol(?:ongan)?\.?\s*(?:iv|iii|ii|i|4|3|2|1)(?:\s*[\/\-]?\s*[a-e])?\b)/i.test(uLower);
+  const hasRecipientRole =
+    /\b(?:asn|pns|p2sp|panitia|tim\s+teknis|narasumber|fasilitator|pembina|pengelola|bendahara|ketua|sekretaris|anggota)\b/i.test(
+      uLower
+    );
+
+  if (!hasHonorKeyword && !hasP2spContext && !(hasGolonganKeyword && hasRecipientRole)) {
+    return { matched: false, kind: 'NONE', persen: 0, shortGol: '', label: '' };
+  }
+
+  // Pastikan belanja konsumsi/material/tukang yang kebetulan menyebut P2SP tidak dianggap honorarium
+  if (!hasHonorKeyword && hasNonHonorItemKeyword) {
+    return { matched: false, kind: 'NONE', persen: 0, shortGol: '', label: '' };
+  }
+
+  // 1. Cek Golongan IV (15%)
+  if (
+    /(?:\bgol(?:ongan)?\.?\s*(?:iv|4)(?:\s*[\/\-]?\s*[a-e])?\b|\biv\s*[\/\-]\s*[a-e]\b|\b4\s*[\/\-]?\s*[a-e]\b)/i.test(
+      uLower
+    )
+  ) {
+    return {
+      matched: true,
+      kind: 'PNS_GOL_4',
+      persen: 15,
+      shortGol: 'ASN/PNS Gol. IV',
+      label: 'Honorarium ASN/PNS Gol. IV — otomatis PPh 21 Final 15%',
+    };
+  }
+
+  // 2. Cek Golongan III (5%) — termasuk "Gol 3D", "Gol. III/d", "III d", "3D"
+  if (
+    /(?:\bgol(?:ongan)?\.?\s*(?:iii|3)(?:\s*[\/\-]?\s*[a-d])?\b|\biii\s*[\/\-]\s*[a-d]\b|\b3\s*[\/\-]?\s*[a-d]\b)/i.test(
+      uLower
+    )
+  ) {
+    return {
+      matched: true,
+      kind: 'PNS_GOL_3',
+      persen: 5,
+      shortGol: 'ASN/PNS Gol. III',
+      label: 'Honorarium ASN/PNS Gol. III — otomatis PPh 21 Final 5%',
+    };
+  }
+
+  // 3. Cek Golongan I & II (0% — bebas potong PPh 21)
+  if (
+    /(?:\bgol(?:ongan)?\.?\s*(?:ii|i|2|1)(?:\s*[\/\-]?\s*[a-d])?\b|\b(?:ii|i)\s*[\/\-]\s*[a-d]\b|\b(?:2|1)\s*[\/\-]?\s*[a-d]\b)/i.test(
+      uLower
+    )
+  ) {
+    return {
+      matched: true,
+      kind: 'PNS_GOL_1_2',
+      persen: 0,
+      shortGol: 'ASN/PNS Gol. I/II',
+      label: 'Honorarium ASN/PNS Gol. I/II — PPh 21 0% (bebas potong)',
+    };
+  }
+
+  // 4. Non-PNS / Honorer / Tenaga Ahli / Fasilitator (2,5%)
+  if (
+    /\b(?:non[\s\-]?pns|non[\s\-]?asn|honorer|gtt|ptt|tenaga\s+ahli|fasilitator|tim\s+teknis|narasumber)\b/i.test(
+      uLower
+    )
+  ) {
+    return {
+      matched: true,
+      kind: 'NON_PNS',
+      persen: 2.5,
+      shortGol: 'Non-PNS',
+      label: 'Honorarium Non-PNS / Tenaga Ahli — otomatis PPh 21 (2,5%)',
+    };
+  }
+
+  // 5. Honorarium terdeteksi tetapi belum menyebutkan golongan
+  return {
+    matched: true,
+    kind: 'NEEDS_GOLONGAN',
+    persen: 0,
+    shortGol: '',
+    label:
+      'Honorarium terdeteksi — tambahkan "Gol 3D"/"Gol III" (5%), "Gol IV" (15%), "Gol II" (0%), atau "Non-PNS" (2,5%) agar PPh 21 terbaca otomatis',
+  };
 }
 
 /**
@@ -648,7 +772,29 @@ export function detectTaxForTransaction(t: Transaction): DetectedTaxItem[] {
     return items;
   }
 
-  // ATURAN 5: HONOR FASILITATOR / TENAGA AHLI BUKAN PEGAWAI (PPh 21 2,5%)
+  // ATURAN 5: HONORARIUM ASN/PNS (Gol III 5%, Gol IV 15%, Gol I/II 0%) & NON-PNS / FASILITATOR (2,5%)
+  const honorProfile = detectHonorP2spTaxProfile(t.uraian);
+  if (honorProfile.matched) {
+    if (honorProfile.persen > 0) {
+      const dpp = explicitDpp && explicitDpp > 0 ? explicitDpp : nominal;
+      const nominalPajak = Math.round(dpp * (honorProfile.persen / 100));
+      const persenLabel = String(honorProfile.persen).replace('.', ',');
+      const label =
+        honorProfile.kind === 'NON_PNS'
+          ? `PPh 21 Fasilitator / Non-PNS (${persenLabel}%)`
+          : `PPh 21 ${honorProfile.shortGol} (${persenLabel}%)`;
+
+      items.push({
+        jenisPajak: 'PPh 21',
+        label,
+        persen: honorProfile.persen,
+        nominal: nominalPajak,
+        keterangan: honorProfile.label,
+      });
+    }
+    return items;
+  }
+
   if (
     uLower.includes('fasilitator') ||
     uLower.includes('tenaga ahli') ||

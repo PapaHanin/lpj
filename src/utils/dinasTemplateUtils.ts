@@ -13,7 +13,7 @@ import {
   formatToSlashDate,
 } from './dateUtils';
 import { isTarikTunaiOrSp2d } from './calculations';
-import { isPasirOrBatuItem } from './pajakUtils';
+import { detectHonorP2spTaxProfile, isPasirOrBatuItem } from './pajakUtils';
 
 export type DinasBuktiPrefix = 'TF' | 'CEK' | 'KW' | 'NT' | 'SPL' | 'BPN' | 'BPD';
 
@@ -1504,6 +1504,8 @@ export type SmartManualCategoryKind =
   | 'MATERIAL_PPN'
   | 'KONSUMSI_PBJT'
   | 'JASA_PPH4'
+  | 'HONOR_PPH21'
+  | 'HONOR_BEBAS'
   | 'UPAH'
   | 'SIPLAH'
   | 'PASIR_BATU_BEBAS'
@@ -1525,11 +1527,14 @@ export function inferSmartManualMeta(params: {
 } {
   const { uraian, nominal, metode, jenis, subItems } = params;
   const uLower = (uraian || '').toLowerCase();
+  const honorProfile = detectHonorP2spTaxProfile(uraian);
 
   // 1. Jenis Biaya otomatis dari kata kunci uraian / item nota
   const combinedText = `${uLower} ${(subItems || []).map((s) => s.nama || '').join(' ').toLowerCase()}`;
   let suggestedJenisBiaya: 'Bahan' | 'Upah' | 'Alat' | 'Operasional' = 'Bahan';
-  if (/\b(?:upah|tukang|pekerja|mandor|ongkos\s+kerja|panjar\s+upah)\b/i.test(combinedText)) {
+  if (honorProfile.matched) {
+    suggestedJenisBiaya = 'Operasional';
+  } else if (/\b(?:upah|tukang|pekerja|mandor|ongkos\s+kerja|panjar\s+upah)\b/i.test(combinedText)) {
     suggestedJenisBiaya = 'Upah';
   } else if (
     /\b(?:peralatan|alat\s+kerja|cangkul|sekop|ember|gerobak|palu|gergaji|tangga|bor|mesin\s+potong|meteran|waterpass|cetok)\b/i.test(
@@ -1538,7 +1543,7 @@ export function inferSmartManualMeta(params: {
   ) {
     suggestedJenisBiaya = 'Alat';
   } else if (
-    /\b(?:konsumsi|rapat|snack|makan|minum|katering|atk|kertas|fotokopi|jilid|penjilidan|cetak|spanduk|perencana|pengawas|konsultan|fasilitator|transport|listrik|internet|operasional)\b/i.test(
+    /\b(?:konsumsi|rapat|snack|makan|minum|katering|atk|kertas|fotokopi|jilid|penjilidan|cetak|spanduk|perencana|pengawas|konsultan|fasilitator|honor(?:arium)?|p2sp|narasumber|transport|listrik|internet|operasional)\b/i.test(
       combinedText
     )
   ) {
@@ -1546,6 +1551,8 @@ export function inferSmartManualMeta(params: {
   }
 
   // 2. Prefix nomor bukti otomatis
+  const isJasaOrHonorKw =
+    honorProfile.matched || /\b(?:perencana|pengawas|konsultan|upah|tukang|sewa|borongan)\b/i.test(uLower);
   let suggestedPrefix: 'KW' | 'NT' | 'SPL' | 'TF' | 'SP2D' | 'BKT' = 'KW';
   if (metode === 'TARIK_TUNAI') {
     suggestedPrefix = 'SP2D';
@@ -1555,7 +1562,7 @@ export function inferSmartManualMeta(params: {
     suggestedPrefix = 'BKT';
   } else if (uLower.includes('siplah')) {
     suggestedPrefix = 'SPL';
-  } else if (nominal > 0 && nominal <= 2_000_000) {
+  } else if (nominal > 0 && nominal <= 2_000_000 && !isJasaOrHonorKw) {
     suggestedPrefix = 'NT';
   }
 
@@ -1596,6 +1603,25 @@ export function inferSmartManualMeta(params: {
       categoryKind: 'JASA_PPH4',
       reasonLabel: 'Jasa Konstruksi — otomatis dikenakan PPh 4 ayat (2) 3,5%',
       taxableNominal: nominal,
+      suggestedPrefix,
+    };
+  }
+
+  if (honorProfile.matched) {
+    if (honorProfile.persen > 0) {
+      return {
+        suggestedJenisBiaya: 'Operasional',
+        categoryKind: 'HONOR_PPH21',
+        reasonLabel: honorProfile.label,
+        taxableNominal: nominal,
+        suggestedPrefix,
+      };
+    }
+    return {
+      suggestedJenisBiaya: 'Operasional',
+      categoryKind: 'HONOR_BEBAS',
+      reasonLabel: honorProfile.label,
+      taxableNominal: 0,
       suggestedPrefix,
     };
   }
@@ -1846,6 +1872,59 @@ export function buildAutoTaxProposalForManualTx(
     return {
       eligible: true,
       categoryKind: 'JASA_PPH4',
+      reasonLabel: meta.reasonLabel,
+      supportsBrutoVsDpp: false,
+      finalPengeluaran: nominalInput,
+      dpp,
+      ppnOrPbjtAdded: 0,
+      finalUraian,
+      taxRows,
+    };
+  }
+
+  if (meta.categoryKind === 'HONOR_PPH21') {
+    const honorProfile = detectHonorP2spTaxProfile(uraian);
+    const persen = honorProfile.persen > 0 ? honorProfile.persen : 5;
+    const persenLabel = String(persen).replace('.', ',');
+    const golInfo = honorProfile.shortGol ? ` (${honorProfile.shortGol})` : '';
+    const dpp = nominalInput;
+    const pph21 = Math.round(dpp * (persen / 100));
+    const taxRows: Omit<PajakRowItem, 'id'>[] = [
+      {
+        tanggal: tglFull,
+        nomorBukti: noBuktiClean,
+        uraian: `Potongan PPh 21 ${persenLabel}%${golInfo} atas ${cleanItemDesc}${tokoSuffix}`,
+        penerimaan: pph21,
+        pengeluaran: 0,
+        isTaxRow: true,
+        jenisPajak: 'PPH 21',
+        jenisBuktiPajak: 'Bukti Potong',
+        nomorBuktiPajak: getNextTaxDocNumber('BP21', tglFull, pajakRows),
+        statusSetor,
+        keteranganSetor: isSudahSetor ? undefined : 'Belum setor',
+        metodeSumber,
+      },
+    ];
+    if (isSudahSetor) {
+      taxRows.push({
+        tanggal: tglFull,
+        nomorBukti: getNextDinasBuktiNumber('BPN', tglFull, transactions, pajakRows, 0),
+        uraian: `Setor PPh 21 ${persenLabel}%${golInfo} atas ${cleanItemDesc}${tokoSuffix}`,
+        penerimaan: 0,
+        pengeluaran: pph21,
+        isTaxRow: true,
+        jenisPajak: 'PPH 21',
+        jenisBuktiPajak: 'NTPN',
+        nomorBuktiPajak: '-',
+        statusSetor: 'SUDAH',
+        metodeSumber,
+      });
+    }
+    const finalUraian = `${cleanItemDesc}${tokoSuffix}`;
+
+    return {
+      eligible: true,
+      categoryKind: 'HONOR_PPH21',
       reasonLabel: meta.reasonLabel,
       supportsBrutoVsDpp: false,
       finalPengeluaran: nominalInput,

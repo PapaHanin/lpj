@@ -111,6 +111,9 @@ export interface SummaryStats {
 export function getJenisBiaya(tx: Transaction): string {
   if (tx.jenisBiaya && tx.jenisBiaya.trim()) return tx.jenisBiaya.trim();
   const u = (tx.uraian || '').toLowerCase();
+  if (/\b(?:honor(?:arium)?|insentif|vakasi)\b/i.test(u)) {
+    return 'Operasional';
+  }
   if (
     u.includes('upah') ||
     u.includes('tukang') ||
