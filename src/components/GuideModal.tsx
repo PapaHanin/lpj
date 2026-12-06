@@ -402,8 +402,8 @@ const GUIDE_SECTIONS: GuideSection[] = [
     ],
     features: [
       {
-        name: 'Agregasi Bahan Otomatis + Edit Harga Massal',
-        detail: 'Mempercepat koreksi harga satuan material yang sama di banyak nota sekaligus.',
+        name: 'Agregasi Bahan Otomatis + Edit Harga Tepat 1 Bahan',
+        detail: 'Mempercepat koreksi harga satuan material secara presisi: pencocokan nama bahan dan satuannya bersifat persis (exact match), sehingga bahan bernama mirip atau pendek (misal T, L, dan Lata 5x5) tetap terpisah dan tidak ikut berubah harga.',
       },
       {
         name: 'Multi-Bangunan & Periode 2-Mingguan DAK 2026',
@@ -416,10 +416,11 @@ const GUIDE_SECTIONS: GuideSection[] = [
     ],
     tips: [
       'Gunakan fitur "Tambah Bangunan" bila sekolah Anda mengerjakan lebih dari satu ruang/gedung agar daftar hadir upah tukang terpisah rapi per bangunan.',
+      'Saat memakai "Ubah Harga" di Daftar Bahan, pastikan hanya bahan yang ingin diubah yang tampil di kotak Pratinjau — aplikasi memisahkan tiap nama bahan & satuan secara persis.',
     ],
     actionLabel: 'Buka Daftar Barang & Tukang',
     targetTab: 'daftar-barang',
-    keywords: ['barang', 'bahan', 'material', 'tukang', 'upah', 'absen', 'absensi', 'bangunan', 'daftar barang'],
+    keywords: ['barang', 'bahan', 'material', 'ubah harga', 'tukang', 'upah', 'absen', 'absensi', 'bangunan', 'daftar barang'],
   },
   {
     id: 'pengaturan-kop',

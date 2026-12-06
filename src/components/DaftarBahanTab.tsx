@@ -1,6 +1,12 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { useLpjStore } from '../store/lpjStore';
-import { extractDaftarBahan, cleanMaterialName } from '../utils/bahanTukangUtils';
+import {
+  extractDaftarBahan,
+  isExactMaterialMatch,
+  isNonMaterialTransactionUraian,
+  extractSingleTxMaterialInfo,
+} from '../utils/bahanTukangUtils';
+import { BULAN_LIST, extractMonthAndYear } from '../utils/dateUtils';
 import { formatRupiah } from '../utils/calculations';
 import { triggerPrint } from '../utils/printHelper';
 import {
@@ -71,10 +77,18 @@ export const DaftarBahanTab: React.FC = () => {
     return allBahan.reduce((acc, item) => acc + item.total, 0);
   }, [allBahan]);
 
-  // Calculate affected transactions when editing material price
+  // Helper konsisten konversi tanggal transaksi (DD/MM/YYYY atau YYYY-MM-DD) ke YYYY-MM
+  const getTxMonthKey = (tanggal?: string): string => {
+    const my = extractMonthAndYear(tanggal || '');
+    if (!my) return '';
+    const idx = BULAN_LIST.findIndex((m) => m.toLowerCase() === my.month.toLowerCase());
+    const pad = String(idx >= 0 ? idx + 1 : 8).padStart(2, '0');
+    return `${my.year}-${pad}`;
+  };
+
+  // Calculate affected transactions when editing material price (STRICT EXACT MATCH)
   const affectedTransactions = useMemo(() => {
     if (!editModalItem) return [];
-    const targetClean = cleanMaterialName(editModalItem.namaBarang).toLowerCase();
 
     const results: {
       txId: string;
@@ -91,17 +105,24 @@ export const DaftarBahanTab: React.FC = () => {
     }[] = [];
 
     transactions.forEach((tx) => {
+      if (tx.jenis !== 'PENGELUARAN' || tx.pengeluaran <= 0 || tx.metode === 'TARIK_TUNAI') {
+        return;
+      }
+
+      const mKey = getTxMonthKey(tx.tanggal);
+
       if (tx.subItems && tx.subItems.length > 0) {
         tx.subItems.forEach((sub) => {
-          const subClean = cleanMaterialName(sub.nama).toLowerCase();
           if (
-            subClean === targetClean ||
-            subClean.includes(targetClean) ||
-            targetClean.includes(subClean)
+            isExactMaterialMatch(
+              sub.nama,
+              editModalItem.namaBarang,
+              sub.satuan,
+              editModalItem.namaSatuan
+            )
           ) {
             const vol = Number(sub.volume) || 1;
             const oldH = Number(sub.hargaSatuan) || 0;
-            const mKey = tx.tanggal && tx.tanggal.length >= 7 ? tx.tanggal.slice(0, 7) : '';
             results.push({
               txId: tx.id,
               nomorBukti: tx.nomorBukti,
@@ -117,14 +138,16 @@ export const DaftarBahanTab: React.FC = () => {
             });
           }
         });
-      } else {
-        const uraianClean = cleanMaterialName(tx.uraian).toLowerCase();
+      } else if (!isNonMaterialTransactionUraian(tx.uraian)) {
+        const info = extractSingleTxMaterialInfo(tx);
         if (
-          uraianClean === targetClean ||
-          uraianClean.includes(targetClean) ||
-          targetClean.includes(uraianClean)
+          isExactMaterialMatch(
+            info.namaBarang,
+            editModalItem.namaBarang,
+            info.namaSatuan,
+            editModalItem.namaSatuan
+          )
         ) {
-          const mKey = tx.tanggal && tx.tanggal.length >= 7 ? tx.tanggal.slice(0, 7) : '';
           results.push({
             txId: tx.id,
             nomorBukti: tx.nomorBukti,
@@ -132,11 +155,11 @@ export const DaftarBahanTab: React.FC = () => {
             monthKey: mKey,
             uraian: tx.uraian,
             isSubItem: false,
-            volume: 1,
-            satuan: 'Item',
-            oldHarga: tx.pengeluaran,
-            oldTotal: tx.pengeluaran,
-            newTotal: editNewHarga || 0,
+            volume: info.volume,
+            satuan: info.namaSatuan,
+            oldHarga: info.harga,
+            oldTotal: info.total,
+            newTotal: Math.round(info.volume * (editNewHarga || 0)),
           });
         }
       }
@@ -153,13 +176,18 @@ export const DaftarBahanTab: React.FC = () => {
     });
     if (setM.size === 0) {
       transactions.forEach((tx) => {
-        if (tx.tanggal && tx.tanggal.length >= 7) {
-          setM.add(tx.tanggal.slice(0, 7));
-        }
+        const mk = getTxMonthKey(tx.tanggal);
+        if (mk) setM.add(mk);
       });
     }
     return Array.from(setM).sort();
   }, [affectedTransactions, transactions]);
+
+  useEffect(() => {
+    if (availableMonths.length > 0 && (!editMonthKey || !availableMonths.includes(editMonthKey))) {
+      setEditMonthKey(availableMonths[availableMonths.length - 1]);
+    }
+  }, [availableMonths, editMonthKey]);
 
   const formatMonthName = (mKey: string) => {
     if (!mKey) return 'Bulan Tidak Terdefinisi';
@@ -189,10 +217,6 @@ export const DaftarBahanTab: React.FC = () => {
     setEditModalItem(item);
     setEditNewHarga(item.harga || 0);
     setEditScope('all');
-    // Default selected month to the latest available or profile
-    const latestMonth =
-      availableMonths.length > 0 ? availableMonths[availableMonths.length - 1] : '';
-    setEditMonthKey(latestMonth);
   };
 
   const handleApplyPriceChange = (e: React.FormEvent) => {
@@ -210,6 +234,7 @@ export const DaftarBahanTab: React.FC = () => {
 
     const affectedCount = batchUpdateMaterialPrice({
       namaBarang: editModalItem.namaBarang,
+      namaSatuan: editModalItem.namaSatuan,
       newHarga: editNewHarga,
       scope: editScope,
       monthKey: editScope === 'specific_month' ? editMonthKey : undefined,

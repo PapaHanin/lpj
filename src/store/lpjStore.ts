@@ -44,7 +44,9 @@ import {
   DEFAULT_WORKERS_BANGUNAN_2,
   DEFAULT_WORKERS_BANGUNAN_3,
   getKodeMtp,
-  cleanMaterialName,
+  isExactMaterialMatch,
+  isNonMaterialTransactionUraian,
+  extractSingleTxMaterialInfo,
   getRoleRank,
   sortWorkersByRoleHierarchy,
 } from '../utils/bahanTukangUtils';
@@ -314,6 +316,7 @@ interface LpjState {
   deleteCustomBahan: (id: string) => void;
   batchUpdateMaterialPrice: (params: {
     namaBarang: string;
+    namaSatuan?: string;
     newHarga: number;
     scope: 'all' | 'specific_month';
     monthKey?: string;
@@ -2916,12 +2919,15 @@ export const useLpjStore = create<LpjState>()(
           customBahanList: state.customBahanList.filter((b) => b.id !== id),
         })),
 
-      batchUpdateMaterialPrice: ({ namaBarang, newHarga, scope, monthKey }) => {
+      batchUpdateMaterialPrice: ({ namaBarang, namaSatuan, newHarga, scope, monthKey }) => {
         let updatedCount = 0;
-        const targetLower = namaBarang.trim().toLowerCase();
 
         set((state) => {
           const updatedTransactions = state.transactions.map((tx) => {
+            if (tx.jenis !== 'PENGELUARAN' || tx.pengeluaran <= 0 || tx.metode === 'TARIK_TUNAI') {
+              return tx;
+            }
+
             if (scope === 'specific_month' && monthKey && monthKey !== 'ALL') {
               const my = extractMonthAndYear(tx.tanggal);
               const mName = my?.month || 'Agustus';
@@ -2937,8 +2943,7 @@ export const useLpjStore = create<LpjState>()(
 
             if (updatedSubItems && updatedSubItems.length > 0) {
               updatedSubItems = updatedSubItems.map((si) => {
-                const siName = si.nama.trim().toLowerCase();
-                if (siName.includes(targetLower) || targetLower.includes(siName)) {
+                if (isExactMaterialMatch(si.nama, namaBarang, si.satuan, namaSatuan)) {
                   txModified = true;
                   const vol = typeof si.volume === 'number' ? si.volume : parseFloat(String(si.volume)) || 1;
                   return {
@@ -2975,16 +2980,13 @@ export const useLpjStore = create<LpjState>()(
                   uraian: nextUraian,
                   subItems: updatedSubItems,
                   pengeluaran: tx.pengeluaran > 0 ? newTotal : 0,
-                  penerimaan: tx.metode === 'TARIK_TUNAI' ? newTotal : tx.penerimaan,
+                  penerimaan: tx.penerimaan,
                 };
               }
-            } else {
-              const uLower = tx.uraian.toLowerCase();
-              if (uLower.includes(targetLower) || targetLower.includes(cleanMaterialName(tx.uraian).toLowerCase())) {
-                const qtyUnitRegex =
-                  /(?:^|\s)(\d+(?:[.,]\d+)?)\s*(trek|truk|truck|ret|rit|sak|zak|m3|meter|m|kubik|kbk|batang|btg|lembar|lbr|dus|dos|kg|kilo|buah|bh|unit|roll|rol|kaleng|klg|paket|pkt|lonjor)\b/i;
-                const match = tx.uraian.match(qtyUnitRegex);
-                const vol = match ? parseFloat(match[1].replace(',', '.')) || 1 : 1;
+            } else if (!isNonMaterialTransactionUraian(tx.uraian)) {
+              const info = extractSingleTxMaterialInfo(tx);
+              if (isExactMaterialMatch(info.namaBarang, namaBarang, info.namaSatuan, namaSatuan)) {
+                const vol = info.volume || 1;
                 const newTotal = Math.round(vol * newHarga);
                 if (tx.pengeluaran > 0 && newTotal > 0) {
                   updatedCount++;
@@ -3002,7 +3004,7 @@ export const useLpjStore = create<LpjState>()(
                     ...tx,
                     uraian: nextUraian,
                     pengeluaran: newTotal,
-                    penerimaan: tx.metode === 'TARIK_TUNAI' ? newTotal : tx.penerimaan,
+                    penerimaan: tx.penerimaan,
                   };
                 }
               }
@@ -3012,8 +3014,7 @@ export const useLpjStore = create<LpjState>()(
           });
 
           const updatedCustomBahan = state.customBahanList.map((cb) => {
-            const cbName = cb.namaBarang.trim().toLowerCase();
-            if (cbName.includes(targetLower) || targetLower.includes(cbName)) {
+            if (isExactMaterialMatch(cb.namaBarang, namaBarang, cb.namaSatuan, namaSatuan)) {
               const newTotal = Math.round((cb.volume || 1) * newHarga);
               return {
                 ...cb,

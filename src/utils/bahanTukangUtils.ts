@@ -783,7 +783,7 @@ export function cleanMaterialName(str: string): string {
     .join(' ');
 }
 
-function normalizeUnit(unitStr: string): string {
+export function normalizeUnit(unitStr: string): string {
   const u = unitStr.toLowerCase().trim();
   if (['trek', 'truk', 'truck'].includes(u)) return 'Trek';
   if (['ret', 'rit'].includes(u)) return 'Ret';
@@ -797,7 +797,89 @@ function normalizeUnit(unitStr: string): string {
   if (['klg', 'kaleng'].includes(u)) return 'Kaleng';
   if (['rol', 'roll'].includes(u)) return 'Roll';
   if (['m', 'meter'].includes(u)) return 'Meter';
-  return unitStr.charAt(0).toUpperCase() + unitStr.slice(1);
+  return unitStr ? unitStr.charAt(0).toUpperCase() + unitStr.slice(1) : 'Unit';
+}
+
+export function normalizeMaterialKey(name: string): string {
+  return cleanMaterialName(name || '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Pencocokan nama bahan EKSKLUSIF / PERSIS (exact match) beserta satuan jika diketahui.
+ * Mencegah bahan pendek seperti "T" atau "L" ikut terbaca pada bahan lain seperti "Lata 5x5".
+ */
+export function isExactMaterialMatch(
+  itemName: string,
+  targetName: string,
+  itemUnit?: string,
+  targetUnit?: string
+): boolean {
+  const normItem = normalizeMaterialKey(itemName);
+  const normTarget = normalizeMaterialKey(targetName);
+  if (!normItem || !normTarget || normItem !== normTarget) return false;
+
+  if (targetUnit && targetUnit.trim() && itemUnit && itemUnit.trim()) {
+    return (
+      normalizeUnit(itemUnit).toLowerCase() === normalizeUnit(targetUnit).toLowerCase()
+    );
+  }
+  return true;
+}
+
+export function isNonMaterialTransactionUraian(uraian: string): boolean {
+  const uraianLower = (uraian || '').toLowerCase();
+  return (
+    uraianLower.includes('panjar') ||
+    uraianLower.includes('fasilitator') ||
+    uraianLower.includes('perencana') ||
+    uraianLower.includes('pengawasan') ||
+    uraianLower.includes('upah tukang') ||
+    uraianLower.includes('bayar tukang') ||
+    uraianLower.includes('pembersihan') ||
+    uraianLower.includes('pemasangan spanduk')
+  );
+}
+
+export function extractSingleTxMaterialInfo(tx: Transaction): {
+  namaBarang: string;
+  volume: number;
+  namaSatuan: string;
+  harga: number;
+  total: number;
+} {
+  const cleanSource = (tx.uraian || '').replace(/\s*\(DPP\s+Rp[^)]*\)/gi, ' ').trim();
+  const qtyUnitRegex =
+    /(?:^|\s)(\d+(?:[.,]\d+)?)\s*(trek|truk|truck|ret|rit|sak|zak|m3|meter|m|kubik|kbk|batang|btg|lembar|lbr|dus|dos|kg|kilo|buah|bh|unit|roll|rol|kaleng|klg|paket|pkt|lonjor)\b/i;
+  const match = cleanSource.match(qtyUnitRegex);
+
+  if (match) {
+    const parsedVol = parseFloat(match[1].replace(',', '.'));
+    const vol = isNaN(parsedVol) || parsedVol <= 0 ? 1 : parsedVol;
+    const satuan = normalizeUnit(match[2]);
+    const uraianWithoutQty = cleanSource.replace(match[0], ' ');
+    const cleanName = cleanMaterialName(uraianWithoutQty);
+    const total = tx.pengeluaran;
+    const harga = Math.round(total / vol);
+    return {
+      namaBarang: cleanName || 'Material Belanja',
+      volume: vol,
+      namaSatuan: satuan,
+      harga,
+      total,
+    };
+  }
+
+  const cleanName = cleanMaterialName(cleanSource);
+  return {
+    namaBarang: cleanName || cleanSource || tx.uraian.trim(),
+    volume: 1,
+    namaSatuan: 'Paket',
+    harga: tx.pengeluaran,
+    total: tx.pengeluaran,
+  };
 }
 
 /**
@@ -826,17 +908,7 @@ export function extractDaftarBahan(
 
   bkuTunaiExpenses.forEach((tx) => {
     // Abaikan pengeluaran non-material seperti panjar, honor, administrasi, dll.
-    const uraianLower = tx.uraian.toLowerCase();
-    if (
-      uraianLower.includes('panjar') ||
-      uraianLower.includes('fasilitator') ||
-      uraianLower.includes('perencana') ||
-      uraianLower.includes('pengawasan') ||
-      uraianLower.includes('upah tukang') ||
-      uraianLower.includes('bayar tukang') ||
-      uraianLower.includes('pembersihan') ||
-      uraianLower.includes('pemasangan spanduk')
-    ) {
+    if (isNonMaterialTransactionUraian(tx.uraian)) {
       return;
     }
 
@@ -859,40 +931,7 @@ export function extractDaftarBahan(
       });
     } else {
       // Kasus 2: Transaksi tanpa subItems, deteksi volume, satuan, dan nama dari uraian
-      // Contoh: "Belanja pasir 3 trek", "Belanja pasir 10 trek", "Semen 50 sak"
-      const qtyUnitRegex =
-        /(?:^|\s)(\d+(?:[.,]\d+)?)\s*(trek|truk|truck|ret|rit|sak|zak|m3|meter|m|kubik|kbk|batang|btg|lembar|lbr|dus|dos|kg|kilo|buah|bh|unit|roll|rol|kaleng|klg|paket|pkt|lonjor)\b/i;
-      const match = tx.uraian.match(qtyUnitRegex);
-
-      if (match) {
-        const parsedVol = parseFloat(match[1].replace(',', '.'));
-        const vol = isNaN(parsedVol) || parsedVol <= 0 ? 1 : parsedVol;
-        const satuan = normalizeUnit(match[2]);
-
-        // Hapus potongan volume dan satuan dari uraian untuk mendapatkan nama barang murni
-        const uraianWithoutQty = tx.uraian.replace(match[0], ' ');
-        const cleanName = cleanMaterialName(uraianWithoutQty);
-        const total = tx.pengeluaran;
-        const harga = Math.round(total / vol);
-
-        rawItems.push({
-          namaBarang: cleanName || 'Material Belanja',
-          volume: vol,
-          namaSatuan: satuan,
-          harga,
-          total,
-        });
-      } else {
-        // Belanja material tanpa format volume eksplisit
-        const cleanName = cleanMaterialName(tx.uraian);
-        rawItems.push({
-          namaBarang: cleanName || tx.uraian.trim(),
-          volume: 1,
-          namaSatuan: 'Paket',
-          harga: tx.pengeluaran,
-          total: tx.pengeluaran,
-        });
-      }
+      rawItems.push(extractSingleTxMaterialInfo(tx));
     }
   });
 
