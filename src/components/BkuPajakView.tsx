@@ -873,7 +873,7 @@ export const BkuPajakView: React.FC = () => {
               r.jenisPajakDisplay,
               r.penerimaan > 0 ? r.penerimaan : r.isNihilTax ? '-' : '',
               r.pengeluaran > 0 ? r.pengeluaran : '',
-              r.saldo > 0 ? r.saldo : '-',
+              r.saldo !== 0 ? r.saldo : '-',
             ])
           : Array.from({ length: 6 }).map(() => ['', '', '', '', '', '', '', '', '', '']);
 
@@ -905,7 +905,7 @@ export const BkuPajakView: React.FC = () => {
           '',
           group.totalPenerimaanPajak > 0 ? group.totalPenerimaanPajak : '-',
           group.totalPengeluaranPajak > 0 ? group.totalPengeluaranPajak : '-',
-          group.saldoAkhirPajak > 0 ? group.saldoAkhirPajak : '-',
+          group.saldoAkhirPajak !== 0 ? group.saldoAkhirPajak : '-',
         ],
         [
           'Saldo pajak belum disetor (Penerimaan - Pengeluaran)',
@@ -916,7 +916,7 @@ export const BkuPajakView: React.FC = () => {
           '',
           '',
           '',
-          group.saldoAkhirPajak > 0 ? group.saldoAkhirPajak : '-',
+          group.saldoAkhirPajak !== 0 ? group.saldoAkhirPajak : '-',
           '',
         ],
         [],
@@ -1719,8 +1719,18 @@ export const BkuPajakView: React.FC = () => {
                         </td>
 
                         {/* 10. Saldo (Rp) - Hijau Dinas */}
-                        <td className="border border-black py-1 px-2 text-right font-mono whitespace-nowrap bg-[#c6efce]">
-                          {r.saldo > 0 ? formatRupiah(r.saldo, false) : '-'}
+                        <td
+                          className={`border border-black py-1 px-2 text-right font-mono whitespace-nowrap ${
+                            r.saldo < 0
+                              ? 'bg-rose-100 text-rose-800 font-bold print:bg-[#c6efce] print:text-black'
+                              : 'bg-[#c6efce]'
+                          }`}
+                        >
+                          {r.saldo > 0
+                            ? formatRupiah(r.saldo, false)
+                            : r.saldo < 0
+                            ? `-${formatRupiah(Math.abs(r.saldo), false)}`
+                            : '-'}
                         </td>
 
                         {/* Kolom Khusus Centang Status Setor Pajak (Hidden in Print) */}
@@ -1882,9 +1892,17 @@ export const BkuPajakView: React.FC = () => {
                       ? formatRupiah(group.totalPengeluaranPajak, false)
                       : '-'}
                   </td>
-                  <td className="border border-black py-1.5 px-2 text-right font-mono whitespace-nowrap bg-[#c6efce]">
+                  <td
+                    className={`border border-black py-1.5 px-2 text-right font-mono whitespace-nowrap ${
+                      group.saldoAkhirPajak < 0
+                        ? 'bg-rose-100 text-rose-800 font-bold print:bg-[#c6efce] print:text-black'
+                        : 'bg-[#c6efce]'
+                    }`}
+                  >
                     {group.saldoAkhirPajak > 0
                       ? formatRupiah(group.saldoAkhirPajak, false)
+                      : group.saldoAkhirPajak < 0
+                      ? `-${formatRupiah(Math.abs(group.saldoAkhirPajak), false)}`
                       : '-'}
                   </td>
                   <td className="border border-black py-1.5 px-1 print:hidden bg-amber-50/40"></td>
@@ -1902,10 +1920,16 @@ export const BkuPajakView: React.FC = () => {
                   </td>
                   <td
                     colSpan={2}
-                    className="border border-black py-1.5 px-2 text-right font-mono whitespace-nowrap bg-[#c6efce]"
+                    className={`border border-black py-1.5 px-2 text-right font-mono whitespace-nowrap ${
+                      group.saldoAkhirPajak < 0
+                        ? 'bg-rose-100 text-rose-800 font-bold print:bg-[#c6efce] print:text-black'
+                        : 'bg-[#c6efce]'
+                    }`}
                   >
                     {group.saldoAkhirPajak > 0
                       ? formatRupiah(group.saldoAkhirPajak, false)
+                      : group.saldoAkhirPajak < 0
+                      ? `-${formatRupiah(Math.abs(group.saldoAkhirPajak), false)}`
                       : '-'}
                   </td>
                   <td className="border-none bg-white"></td>

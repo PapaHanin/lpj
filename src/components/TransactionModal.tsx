@@ -39,6 +39,7 @@ import {
   inferSmartManualMeta,
   syncDppAmountInUraian,
 } from '../utils/dinasTemplateUtils';
+import { isPasirOrBatuItem } from '../utils/pajakUtils';
 
 export const TransactionModal: React.FC = () => {
   const {
@@ -672,14 +673,40 @@ export const TransactionModal: React.FC = () => {
 
     const syncedDppValue =
       activeTaxAddonMode === 'PPN_11_TAXABLE' ? subItemCalc.taxableDppTotal : subItemsTotal;
-    const finalUraian = shouldApplyManualAutoTax && autoManualTaxPreview
-      ? autoManualTaxPreview.finalUraian
-      : transactionToEdit &&
-        hasSubItems &&
-        activeTaxAddonMode !== 'NONE' &&
-        activeTaxAddonMode !== 'FIXED_ADDON'
-      ? syncDppAmountInUraian(uraian, syncedDppValue)
-      : uraian;
+
+    let finalUraian = uraian;
+    if (shouldApplyManualAutoTax && autoManualTaxPreview) {
+      finalUraian = autoManualTaxPreview.finalUraian;
+    } else if (
+      transactionToEdit &&
+      hasSubItems &&
+      activeTaxAddonMode !== 'NONE' &&
+      activeTaxAddonMode !== 'FIXED_ADDON'
+    ) {
+      finalUraian = syncDppAmountInUraian(uraian, syncedDppValue);
+    } else if (
+      transactionToEdit &&
+      /\(DPP\s+Rp[\d.]+/i.test(uraian) &&
+      totalNominal > 0 &&
+      totalNominal !== (transactionToEdit.pengeluaran || 0)
+    ) {
+      let computedNewDpp = totalNominal;
+      if (/\+\s*PPN\s*11%/i.test(uraian)) {
+        const taxableBruto = hasSubItems
+          ? subItems.reduce(
+              (sum, s) =>
+                isPasirOrBatuItem(s.nama || '') || /upah|tukang|ongkos/i.test(s.nama || '')
+                  ? sum
+                  : sum + (s.subtotal || 0),
+              0
+            )
+          : totalNominal;
+        computedNewDpp = Math.round((taxableBruto * 100) / 111);
+      } else if (/\+\s*PBJT\s*10%/i.test(uraian)) {
+        computedNewDpp = Math.round((totalNominal * 100) / 110);
+      }
+      finalUraian = syncDppAmountInUraian(uraian, computedNewDpp);
+    }
 
     const payload = {
       tanggal,

@@ -10,7 +10,11 @@ import {
   getFirstDateForMonth,
   indonesianDateToIso,
 } from './dateUtils';
-import { groupPajakRowsByMonthlyBooks, ComputedPajakRow } from './pajakUtils';
+import {
+  groupPajakRowsByMonthlyBooks,
+  ComputedPajakRow,
+  canonicalJenisPajak,
+} from './pajakUtils';
 import { inferDinasTaxDisplayMeta } from './dinasTemplateUtils';
 
 export interface UnifiedDinasRow {
@@ -522,6 +526,108 @@ export function buildMonthlyDinasBooks(
   const monthlyPajakGroups = groupPajakRowsByMonthlyBooks(pajakRows, transactions, profile, true);
   const showTarikTunaiInBku = profile.tampilkanTarikTunaiDiBku !== false;
 
+  // Identifikasi seluruh baris pungutan pajak yang belum disetor lintas semua bulan
+  // (mendukung setoran di bulan yang sama maupun setoran lintas bulan berikutnya, misal pungutan akhir Nov disetor awal Des).
+  type IndexedTaxEntry = {
+    monthKey: string;
+    row: ComputedPajakRow;
+  };
+  const allPungutanEntries: IndexedTaxEntry[] = [];
+  const allSetoranEntries: IndexedTaxEntry[] = [];
+
+  monthlyPajakGroups.forEach((pg) => {
+    pg.rows.forEach((r) => {
+      if (!r.isTax || r.isInitialRow) return;
+      if (r.penerimaan > 0 && !r.isNihilTax) {
+        allPungutanEntries.push({ monthKey: pg.monthKey, row: r });
+      } else if (r.pengeluaran > 0 && (r.penerimaan || 0) === 0) {
+        allSetoranEntries.push({ monthKey: pg.monthKey, row: r });
+      }
+    });
+  });
+
+  const globalUnpaidTaxRowIds = new Set<string>();
+  const matchedPungutanIds = new Set<string>();
+  const matchedSetorIds = new Set<string>();
+
+  const jpMatch = (p: ComputedPajakRow, s: ComputedPajakRow) => {
+    const jp1 = canonicalJenisPajak(p.jenisPajak, p.uraian);
+    const jp2 = canonicalJenisPajak(s.jenisPajak, s.uraian);
+    return !jp1 || !jp2 || jp1 === jp2;
+  };
+
+  // Tandai baris yang eksplisit berstatus 'BELUM' sebagai Belum Setor terlebih dahulu
+  // agar tidak pernah mengklaim baris setoran milik transaksi lain.
+  const activePungutanForMatch: IndexedTaxEntry[] = [];
+  allPungutanEntries.forEach((entry) => {
+    if (entry.row.statusSetor === 'BELUM') {
+      globalUnpaidTaxRowIds.add(entry.row.id);
+    } else {
+      activePungutanForMatch.push(entry);
+    }
+  });
+
+  const runMatchPass = (
+    predicate: (pEntry: IndexedTaxEntry, sEntry: IndexedTaxEntry) => boolean
+  ) => {
+    activePungutanForMatch.forEach((pEntry) => {
+      if (matchedPungutanIds.has(pEntry.row.id)) return;
+      const found = allSetoranEntries.find((sEntry) => {
+        if (matchedSetorIds.has(sEntry.row.id)) return false;
+        return predicate(pEntry, sEntry);
+      });
+      if (found) {
+        matchedPungutanIds.add(pEntry.row.id);
+        matchedSetorIds.add(found.row.id);
+      }
+    });
+  };
+
+  // Pass 1: Bulan sama + linkedTxId cocok persis + nominal sama + jenis pajak cocok
+  runMatchPass(
+    (p, s) =>
+      p.monthKey === s.monthKey &&
+      Boolean(p.row.linkedTxId && s.row.linkedTxId && p.row.linkedTxId === s.row.linkedTxId) &&
+      s.row.pengeluaran === p.row.penerimaan &&
+      jpMatch(p.row, s.row)
+  );
+  // Pass 2: Lintas bulan + linkedTxId cocok persis + nominal sama + jenis pajak cocok
+  runMatchPass(
+    (p, s) =>
+      Boolean(p.row.linkedTxId && s.row.linkedTxId && p.row.linkedTxId === s.row.linkedTxId) &&
+      s.row.pengeluaran === p.row.penerimaan &&
+      jpMatch(p.row, s.row)
+  );
+  // Pass 3: Bulan sama + belum tertaut (data lama/manual) + nominal sama + jenis pajak cocok
+  runMatchPass(
+    (p, s) =>
+      p.monthKey === s.monthKey &&
+      (!p.row.linkedTxId || !s.row.linkedTxId) &&
+      s.row.pengeluaran === p.row.penerimaan &&
+      jpMatch(p.row, s.row)
+  );
+  // Pass 4: Lintas bulan + belum tertaut + nominal sama + jenis pajak cocok
+  runMatchPass(
+    (p, s) =>
+      (!p.row.linkedTxId || !s.row.linkedTxId) &&
+      s.row.pengeluaran === p.row.penerimaan &&
+      jpMatch(p.row, s.row)
+  );
+  // Pass 5: Jika user menandai SUDAH dan ada setoran tertaut dengan linkedTxId + jenis pajak cocok (meski nominal setoran diedit manual)
+  runMatchPass(
+    (p, s) =>
+      p.row.statusSetor === 'SUDAH' &&
+      Boolean(p.row.linkedTxId && s.row.linkedTxId && p.row.linkedTxId === s.row.linkedTxId) &&
+      s.row.pengeluaran > 0 &&
+      jpMatch(p.row, s.row)
+  );
+
+  activePungutanForMatch.forEach((pEntry) => {
+    if (!matchedPungutanIds.has(pEntry.row.id)) {
+      globalUnpaidTaxRowIds.add(pEntry.row.id);
+    }
+  });
+
   let prevSaldoBku = 0;
   let prevSaldoBank = 0;
   let prevSaldoTunai = 0;
@@ -536,34 +642,10 @@ export function buildMonthlyDinasBooks(
     const matchingPajak = monthlyPajakGroups.find((pg) => pg.monthKey === group.monthKey);
     const rawPajakRows = matchingPajak?.rows || [];
 
-    // Identifikasi baris pungutan pajak yang belum ada setorannya pada bulan ini
-    const normalizeJp = (jp?: string) => (jp || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-    const taxOnlyRows = rawPajakRows.filter((r) => r.isTax && !r.isInitialRow);
     const unpaidTaxRowIds = new Set<string>();
-    const setoranPool = taxOnlyRows.filter((r) => r.pengeluaran > 0);
-    const matchedSetorIds = new Set<string>();
-
-    taxOnlyRows.forEach((pRow) => {
-      if (pRow.penerimaan > 0 && !pRow.isNihilTax) {
-        if (pRow.statusSetor === 'BELUM') {
-          unpaidTaxRowIds.add(pRow.id);
-          return;
-        }
-        // Cek apakah ada baris setoran pasangan dengan nominal sama & linkedTxId / jenis pajak cocok
-        const foundSetor = setoranPool.find((s) => {
-          if (matchedSetorIds.has(s.id)) return false;
-          if (s.pengeluaran !== pRow.penerimaan) return false;
-          if (pRow.linkedTxId && s.linkedTxId && pRow.linkedTxId !== s.linkedTxId) return false;
-          const jp1 = normalizeJp(pRow.jenisPajak);
-          const jp2 = normalizeJp(s.jenisPajak);
-          if (jp1 && jp2 && jp1 !== jp2) return false;
-          return true;
-        });
-        if (foundSetor) {
-          matchedSetorIds.add(foundSetor.id);
-        } else {
-          unpaidTaxRowIds.add(pRow.id);
-        }
+    rawPajakRows.forEach((pRow) => {
+      if (globalUnpaidTaxRowIds.has(pRow.id)) {
+        unpaidTaxRowIds.add(pRow.id);
       }
     });
 

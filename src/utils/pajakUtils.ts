@@ -689,8 +689,12 @@ export function detectTaxForTransaction(t: Transaction): DetectedTaxItem[] {
     uLower.includes('katering') ||
     uLower.includes('catering')
   ) {
-    const dpp = explicitDpp && explicitDpp > 0 ? explicitDpp : Math.round((nominal * 100) / 110);
-    const pbjt = explicitDpp && explicitDpp > 0 ? Math.round(dpp * 0.1) : Math.max(0, nominal - dpp);
+    const explicitMatchesNominal =
+      explicitDpp &&
+      explicitDpp > 0 &&
+      Math.abs(nominal - Math.round(explicitDpp * 1.1)) <= 50;
+    const dpp = explicitMatchesNominal ? explicitDpp! : Math.round((nominal * 100) / 110);
+    const pbjt = explicitMatchesNominal ? Math.round(dpp * 0.1) : Math.max(0, nominal - dpp);
     if (pbjt > 0) {
       items.push({
         jenisPajak: 'Pajak Daerah',
@@ -713,7 +717,10 @@ export function detectTaxForTransaction(t: Transaction): DetectedTaxItem[] {
   ) {
     const isSka = uLower.includes('3,5') || uLower.includes('3.5') || uLower.includes('memiliki ska');
     const persen = isSka ? 3.5 : 4;
-    const dpp = explicitDpp && explicitDpp > 0 ? explicitDpp : nominal;
+    const dpp =
+      explicitDpp && explicitDpp > 0 && Math.abs(nominal - explicitDpp) <= 50
+        ? explicitDpp
+        : nominal;
     const nominalPajak = Math.round(dpp * (persen / 100));
     const roleLabel =
       uLower.includes('pengawas') && !uLower.includes('perencana') ? 'Pengawas' : 'Perencana';
@@ -740,7 +747,10 @@ export function detectTaxForTransaction(t: Transaction): DetectedTaxItem[] {
     uLower.includes('sewa kendaraan')
   ) {
     const persen = 2;
-    const dpp = explicitDpp && explicitDpp > 0 ? explicitDpp : nominal;
+    const dpp =
+      explicitDpp && explicitDpp > 0 && Math.abs(nominal - explicitDpp) <= 50
+        ? explicitDpp
+        : nominal;
     const nominalPajak = Math.round(dpp * 0.02);
     items.push({
       jenisPajak: 'PPh 23',
@@ -760,7 +770,10 @@ export function detectTaxForTransaction(t: Transaction): DetectedTaxItem[] {
     uLower.includes('pihak ketiga')
   ) {
     const persen = 4;
-    const dpp = explicitDpp && explicitDpp > 0 ? explicitDpp : nominal;
+    const dpp =
+      explicitDpp && explicitDpp > 0 && Math.abs(nominal - explicitDpp) <= 50
+        ? explicitDpp
+        : nominal;
     const nominalPajak = Math.round(dpp * 0.04);
     items.push({
       jenisPajak: 'PPh Pasal 4(2)',
@@ -776,7 +789,10 @@ export function detectTaxForTransaction(t: Transaction): DetectedTaxItem[] {
   const honorProfile = detectHonorP2spTaxProfile(t.uraian);
   if (honorProfile.matched) {
     if (honorProfile.persen > 0) {
-      const dpp = explicitDpp && explicitDpp > 0 ? explicitDpp : nominal;
+      const dpp =
+        explicitDpp && explicitDpp > 0 && Math.abs(nominal - explicitDpp) <= 50
+          ? explicitDpp
+          : nominal;
       const nominalPajak = Math.round(dpp * (honorProfile.persen / 100));
       const persenLabel = String(honorProfile.persen).replace('.', ',');
       const label =
@@ -802,7 +818,10 @@ export function detectTaxForTransaction(t: Transaction): DetectedTaxItem[] {
     uLower.includes('narasumber')
   ) {
     const persen = 2.5;
-    const dpp = explicitDpp && explicitDpp > 0 ? explicitDpp : nominal;
+    const dpp =
+      explicitDpp && explicitDpp > 0 && Math.abs(nominal - explicitDpp) <= 50
+        ? explicitDpp
+        : nominal;
     const nominalPajak = Math.round(dpp * 0.025);
     items.push({
       jenisPajak: 'PPh 21',
@@ -869,28 +888,31 @@ export function detectTaxForTransaction(t: Transaction): DetectedTaxItem[] {
     taxableNominal = nominal;
   }
 
-  // Jika uraian sudah memuat DPP eksplisit dan seluruh item kena pajak (atau DPP cocok dengan total item kena pajak), pakai DPP langsung tanpa hitung balik 100/111
-  if (
+  // Jika uraian sudah memuat DPP eksplisit dan nilainya masih konsisten dengan total item kena pajak (DPP atau DPP + PPN 11%), pakai DPP langsung
+  const explicitMatchesTaxable =
     explicitDpp &&
     explicitDpp > 0 &&
-    (allSubItemsTaxable || Math.abs(explicitDpp - taxableNominal) <= 5)
-  ) {
-    if (explicitDpp > 2_000_000) {
-      const ppn = Math.round(explicitDpp * 0.11);
-      const pph22 = Math.round(explicitDpp * 0.015);
+    (Math.abs(explicitDpp - taxableNominal) <= 50 ||
+      Math.abs(Math.round(explicitDpp * 1.11) - taxableNominal) <= 50 ||
+      Math.abs(Math.round(explicitDpp * 1.11) - nominal) <= 50);
+
+  if (explicitMatchesTaxable && (allSubItemsTaxable || Math.abs(explicitDpp! - taxableNominal) <= 50)) {
+    if (explicitDpp! > 2_000_000) {
+      const ppn = Math.round(explicitDpp! * 0.11);
+      const pph22 = Math.round(explicitDpp! * 0.015);
       items.push({
         jenisPajak: 'PPN',
         label: 'PPN (11%)',
         persen: 11,
         nominal: ppn,
-        keterangan: `PPN 11% dari DPP Rp ${explicitDpp.toLocaleString('id-ID')}`,
+        keterangan: `PPN 11% dari DPP Rp ${explicitDpp!.toLocaleString('id-ID')}`,
       });
       items.push({
         jenisPajak: 'PPh 22',
         label: 'PPh 22 (1,5%)',
         persen: 1.5,
         nominal: pph22,
-        keterangan: `PPh Pasal 22 (1,5%) dari DPP Rp ${explicitDpp.toLocaleString('id-ID')}`,
+        keterangan: `PPh Pasal 22 (1,5%) dari DPP Rp ${explicitDpp!.toLocaleString('id-ID')}`,
       });
       return items;
     }
@@ -928,6 +950,38 @@ export function detectTaxForTransaction(t: Transaction): DetectedTaxItem[] {
 
   // Belanja <= Rp 2.000.000 bebas pajak
   return [];
+}
+
+/**
+ * Menormalkan nama jenis pajak agar pencocokan Pungutan <-> Setoran tidak gagal
+ * hanya karena variasi label (misal "PPN (11%)" vs "PPN", "PPh Pasal 4(2)" vs "PPH 4").
+ */
+export function canonicalJenisPajak(jenisPajak?: string, uraian?: string): string {
+  const jp = (jenisPajak || '').toUpperCase().trim();
+  const u = (uraian || '').toUpperCase().trim();
+  const combined = jp || u;
+
+  if (!combined) return '';
+  if (combined.includes('DAERAH') || combined.includes('PBJT')) return 'PBJT';
+  if (combined.includes('PPN')) return 'PPN';
+  if (combined.includes('PPH 22') || combined.includes('PPH22') || combined.includes('PASAL 22')) {
+    return 'PPH22';
+  }
+  if (combined.includes('PPH 23') || combined.includes('PPH23') || combined.includes('PASAL 23')) {
+    return 'PPH23';
+  }
+  if (combined.includes('PPH 21') || combined.includes('PPH21') || combined.includes('PASAL 21')) {
+    return 'PPH21';
+  }
+  if (
+    combined.includes('PPH 4') ||
+    combined.includes('PPH4') ||
+    combined.includes('PASAL 4') ||
+    combined.includes('FINAL KONSTRUKSI')
+  ) {
+    return 'PPH4';
+  }
+  return jp.replace(/[^A-Z0-9]/g, '');
 }
 
 /**

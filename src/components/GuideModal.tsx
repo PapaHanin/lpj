@@ -293,42 +293,43 @@ const GUIDE_SECTIONS: GuideSection[] = [
     subtitle: 'Buku Pembantu Pajak (10 Kolom), Saldo Awal, Rumus & Status Setor',
     icon: FileCheck2,
     summary:
-      'Mencatat seluruh pemungutan (Penerimaan) dan penyetoran (Pengeluaran) pajak secara akurat sesuai format dinas 10 kolom, dilengkapi tombol centang Belum Setor / Sudah Setor, carry-forward saldo pajak antar bulan, serta sinkronisasi otomatis saat transaksi sumber diedit.',
+      'Mencatat seluruh pemungutan (Penerimaan) dan penyetoran (Pengeluaran) pajak secara akurat sesuai format dinas 10 kolom, dilengkapi tombol centang massal Belum Setor / Sudah Setor (termasuk setor lintas bulan), carry-forward saldo pajak antar bulan, serta sinkronisasi otomatis saat transaksi sumber diedit.',
     steps: [
       {
         title: '1. Pahami Rumus & Tarif Pajak Resmi di Aplikasi',
         desc: 'PPN 11% dihitung dari DPP (DPP × 11%, atau dari nilai bruto = Bruto × 11 / 111). PPh Pasal 22 (1,5%) = DPP × 1,5%. PPh Pasal 23 sewa/jasa = 2%. PPh Pasal 4(2) konstruksi/konsultan = 1,75% / 3,5% / 4%. PPh 21 = Honor PNS Gol I/II (0%), Non-PNS/Tenaga Ahli (2,5%), Honor PNS/ASN Gol III (5% Final), Honor PNS/ASN Gol IV (15% Final). Pajak Daerah / PBJT Konsumsi = 10% dari DPP (Bruto × 10 / 110).',
       },
       {
-        title: '2. Gunakan Tombol Centang Status Setor Pajak',
-        desc: 'Selama pajak masih berstatus "Belum Setor", uang pajak tersebut masih tercatat berada di dalam Saldo BKU/Kas Tunai. Saat sudah disetor ke kas negara/daerah, klik tombol centang / "Setor Pajak" (bisa satu atau banyak baris sekaligus) untuk mengisi Tanggal Setor dan NTPN/NTPD sehingga saldo pajak turun.',
+        title: '2. Setor Pajak Satuan atau Massal (Centang Semua → Tandai Sudah Setor)',
+        desc: 'Untuk mencatat setor satuan beserta nomor NTPN/NTPD, klik tombol "Setor Pajak" di baris terkait. Untuk menandai banyak pajak sekaligus, centang baris pajak (atau klik "Centang Semua Baris") lalu tekan "Tandai Sudah Setor" — aplikasi mencocokkan 1-lawan-1 setiap pungutan dan otomatis menyisipkan baris Setor BPN/BPD yang belum ada, termasuk bila tanggal setornya lintas bulan.',
       },
       {
-        title: '3. Pahami Dampak Setor Pajak Terhadap Saldo Kas',
-        desc: 'Ketika semua pajak yang tadinya Belum Setor dibayarkan sekaligus, saldo kas akan berkurang sebesar total pajak tersebut. Jika saldo menjadi minus setelah semua pajak disetor, periksa Dashboard -> "Sisa Kas Bersih" atau cek apakah ada kuitansi belanja/sumber pembayaran (Tunai vs Bank) yang perlu disesuaikan.',
+        title: '3. Pahami Saldo Pajak (Positif, Nol, atau Minus)',
+        desc: 'Saldo pajak positif berarti masih ada pajak yang dipungut namun belum disetor. Ketika semua pajak sudah disetor, saldo kembali ke Rp 0 (-). Jika muncul saldo minus (berwarna merah), artinya ada baris Setor/Pengeluaran yang tidak memiliki pasangan Pungutan (misal duplikat atau Pungutan terhapus) — periksa dan hapus baris Setor berlebih atau gunakan tombol Restore.',
       },
     ],
     features: [
       {
-        name: 'Sinkronisasi Otomatis Saat Edit Transaksi',
-        detail: 'Jika Anda mengedit nominal atau metode pembayaran (Tunai/Bank) pada belanja yang pajaknya masih "Belum Setor", baris pajak terkait otomatis menyesuaikan nilainya.',
+        name: 'Sinkronisasi Otomatis Saat Edit Transaksi & Ubah Harga Barang',
+        detail: 'Jika Anda mengedit nominal, rincian item nota, atau harga barang (baik lewat tombol Edit maupun Daftar Bahan -> Ubah Harga) pada belanja yang pajaknya masih "Belum Setor", nilai pajak terkait otomatis menyesuaikan (termasuk ikut terhapus bila turun <= Rp2 juta). Jika pajak telanjur "Sudah Setor", batalkan/hapus baris Setor Pajak terlebih dahulu lalu ubah harganya agar pajaknya terhitung ulang.',
       },
       {
-        name: 'Carry-Forward Saldo Awal Bulan Akurat',
-        detail: 'Sisa pajak belum setor dari bulan sebelumnya otomatis diteruskan menjadi Saldo Awal di tabel BKU Pajak bulan berikutnya.',
+        name: 'Pencocokan 1-Lawan-1 & Setor Lintas Bulan',
+        detail: 'Mendukung skenario pungutan akhir bulan (misal November) yang baru disetor di bulan berikutnya (misal Desember): baris pungutan tetap terbaca "Sudah Setor" dan baris setornya tercatat rapi pada bulan penyetoran.',
       },
       {
-        name: 'Tombol Setor Pajak & Filter Status',
-        detail: 'Filter cepat "Semua / Belum Setor / Sudah Setor", pengisian NTPN massal, serta tombol "Sinkronkan dari BKU" untuk transaksi lama.',
+        name: 'Carry-Forward Saldo Awal Bulan & Tombol Filter Status',
+        detail: 'Sisa pajak belum setor dari bulan sebelumnya otomatis diteruskan menjadi Saldo Awal bulan berikutnya, dilengkapi filter "Semua / Belum Setor / Sudah Setor" dan aksi massal "Tandai Sudah Setor / Belum Setor".',
       },
     ],
     tips: [
-      'Jika saldo akhir BKU Pajak masih positif (> Rp 0), artinya masih ada uang pajak yang berada di kas/bank sekolah dan wajib disetorkan.',
+      'Jika ingin mengubah harga barang pada transaksi yang pajaknya sudah terlanjur ditandai Setor, klik ikon centang (Batalkan Setor) atau hapus baris Setor-nya di BKU Pajak terlebih dahulu, baru edit harga barangnya — nominal pajak pungutan langsung menyesuaikan harga baru.',
+      'Jika saldo akhir BKU Pajak masih positif (> Rp 0), artinya masih ada uang pajak yang berada di kas/bank sekolah dan wajib disetorkan. Jika muncul saldo merah minus, cek apakah ada baris Setor ganda tanpa pasangan Pungutan.',
       'Pastikan metode sumber pajak (Kas Tunai vs Bank) sesuai dengan cara bendahara menyetorkannya agar Saldo Kas Tunai dan Saldo Bank tidak tertukar.',
     ],
     actionLabel: 'Buka BKU Pajak',
     targetTab: 'bku-pajak',
-    keywords: ['pajak', 'ppn', 'pph', 'pph 21', 'honor', 'p2sp', 'asn', 'gol 3d', 'gol iii', 'gol iv', 'pbjt', 'pajak daerah', 'setor', 'belum setor', 'ntpn', 'centang', '11%', '10%', 'saldo awal', 'sinkron'],
+    keywords: ['pajak', 'ppn', 'pph', 'pph 21', 'honor', 'p2sp', 'asn', 'gol 3d', 'gol iii', 'gol iv', 'pbjt', 'pajak daerah', 'setor', 'belum setor', 'sudah setor', 'ntpn', 'centang', '11%', '10%', 'saldo awal', 'saldo minus', 'lintas bulan', 'sinkron'],
   },
   {
     id: 'kwitansi',
