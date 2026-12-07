@@ -1720,6 +1720,11 @@ export const BkuPajakView: React.FC = () => {
 
                         {/* 10. Saldo (Rp) - Hijau Dinas */}
                         <td
+                          title={
+                            r.saldo < 0
+                              ? 'Saldo minus (merah): jumlah setoran pajak melebihi pungutan yang tercatat (periksa apakah ada setor tanpa pungutan).'
+                              : undefined
+                          }
                           className={`border border-black py-1 px-2 text-right font-mono whitespace-nowrap ${
                             r.saldo < 0
                               ? 'bg-rose-100 text-rose-800 font-bold print:bg-[#c6efce] print:text-black'

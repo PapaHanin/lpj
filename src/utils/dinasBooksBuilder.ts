@@ -159,10 +159,6 @@ function buildSortedLedgerRows(
     return src === bookType;
   });
 
-  // Peta ID seluruh transaksi agar baris pajak yang sudah tertaut ke transaksi tertentu
-  // tidak pernah "dibajak" oleh transaksi lain hanya karena nomor bukti sempat sama/tergeser.
-  const allTxIdSet = new Set(allTransactions.map((tx) => tx.id));
-
   // Kelompokkan event berdasarkan sortDate agar setor pajak di tanggal berbeda muncul kronologis
   type DatedBlock = {
     sortDate: string;
@@ -331,20 +327,19 @@ function buildSortedLedgerRows(
     // Urutan wajib: Belanja -> Pungutan/Potongan -> Setor (jika sudah setor di tanggal yang sama).
     const linkedTaxesForTx = relevantTaxes.filter((p) => {
       if (usedTaxIds.has(p.id)) return false;
-      const hasValidLinkedTx = Boolean(p.linkedTxId && allTxIdSet.has(p.linkedTxId));
-      const isLinked = hasValidLinkedTx
-        ? p.linkedTxId === t.id
-        : Boolean(t.nomorBukti && p.nomorBukti && p.nomorBukti.trim() === t.nomorBukti.trim());
-      if (!isLinked) return false;
-
       const pSortDate = indonesianDateToIso(p.tanggal) || sortDate;
-      if (p.penerimaan > 0) {
-        // Pungutan pajak yang sudah tertaut ke kwitansi belanja selalu mengikuti tepat di bawah belanjanya
-        return hasValidLinkedTx ? true : pSortDate === sortDate;
+
+      if (p.linkedTxId) {
+        if (p.linkedTxId !== t.id) return false;
+        if (p.penerimaan > 0) return true;
+        return pSortDate <= sortDate;
       }
-      // Setor pajak yang tanggal setornya sama (atau lebih awal akibat pergeseran tanggal) ditempel di bawah pungutannya.
-      // Jika disetor di tanggal berikutnya (pSortDate > sortDate), muncul kronologis pada tanggal setornya.
-      return hasValidLinkedTx ? pSortDate <= sortDate : pSortDate === sortDate;
+
+      const isBuktiMatch = Boolean(
+        t.nomorBukti && p.nomorBukti && p.nomorBukti.trim() === t.nomorBukti.trim()
+      );
+      if (!isBuktiMatch) return false;
+      return pSortDate === sortDate;
     });
 
     if (linkedTaxesForTx.length > 0) {

@@ -4,6 +4,7 @@ import {
   extractMonthAndYear,
   getClosingDateForMonth,
   getFirstDateForMonth,
+  indonesianDateToIso,
   BULAN_LIST,
 } from './dateUtils';
 import {
@@ -1285,8 +1286,11 @@ export function groupPajakRowsByMonthlyBooks(
     });
   });
 
-  // Ambil juga jika ada tanggal di pajakRows yang berada pada bulan lain
-  pajakRows.forEach((r) => {
+  // Filter baris sumber: hanya belanja yang ada pajaknya jika filter aktif
+  const sourceRows = onlyTaxable ? filterOnlyTaxableRows(pajakRows) : pajakRows;
+
+  // Ambil juga jika ada tanggal di sourceRows yang berada pada bulan lain (hanya baris pajak aktif)
+  sourceRows.forEach((r) => {
     const my = extractMonthAndYear(r.tanggal);
     if (my) {
       const mIdx = BULAN_LIST.findIndex(
@@ -1326,9 +1330,6 @@ export function groupPajakRowsByMonthlyBooks(
 
   // Urutkan kunci bulan secara kronologis (misal 2026-08, 2026-09, 2026-10)
   const sortedMonthKeys = Array.from(runningMonthsMap.keys()).sort();
-
-  // Filter baris sumber: hanya belanja yang ada pajaknya jika filter aktif
-  const sourceRows = onlyTaxable ? filterOnlyTaxableRows(pajakRows) : pajakRows;
 
   const groups: MonthlyPajakGroup[] = [];
   let runningSaldoAcrossMonths = 0;
@@ -1373,6 +1374,14 @@ export function groupPajakRowsByMonthlyBooks(
         effectiveRows = autoTaxRows;
       }
     }
+
+    // Urutkan kronologis berdasarkan tanggal (tetap mempertahankan urutan Pungutan -> Setor pada tanggal yang sama)
+    effectiveRows.sort((a, b) => {
+      const da = indonesianDateToIso(a.tanggal) || '9999-99-99';
+      const db = indonesianDateToIso(b.tanggal) || '9999-99-99';
+      if (da !== db) return da.localeCompare(db);
+      return 0;
+    });
 
     const computedRowsForMonth: ComputedPajakRow[] = [];
     let rowNo = 1;

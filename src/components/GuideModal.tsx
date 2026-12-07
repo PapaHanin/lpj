@@ -310,12 +310,12 @@ const GUIDE_SECTIONS: GuideSection[] = [
     ],
     features: [
       {
-        name: 'Sinkronisasi Otomatis Saat Edit Transaksi & Ubah Harga Barang',
-        detail: 'Jika Anda mengedit nominal, rincian item nota, atau harga barang (baik lewat tombol Edit maupun Daftar Bahan -> Ubah Harga) pada belanja yang pajaknya masih "Belum Setor", nilai pajak terkait otomatis menyesuaikan (termasuk ikut terhapus bila turun <= Rp2 juta). Jika pajak telanjur "Sudah Setor", batalkan/hapus baris Setor Pajak terlebih dahulu lalu ubah harganya agar pajaknya terhitung ulang.',
+        name: 'Sinkronisasi Otomatis Saat Edit Transaksi & Pembersihan Sisa Template',
+        detail: 'Jika Anda mengedit nominal, rincian item nota, atau harga barang (baik lewat tombol Edit maupun Daftar Bahan -> Ubah Harga) pada belanja yang pajaknya masih "Belum Setor", nilai pajak terkait otomatis menyesuaikan (termasuk ikut terhapus bila turun <= Rp2 juta atau bila jenis transaksinya berubah menjadi bebas pajak). Tautan pajak dikunci ke transaksi asalnya dan sisa baris setor template bulan lama yang tidak berpasangan dibersihkan otomatis agar tidak memicu Saldo Awal minus dari bulan sebelumnya.',
       },
       {
-        name: 'Pencocokan 1-Lawan-1 & Setor Lintas Bulan',
-        detail: 'Mendukung skenario pungutan akhir bulan (misal November) yang baru disetor di bulan berikutnya (misal Desember): baris pungutan tetap terbaca "Sudah Setor" dan baris setornya tercatat rapi pada bulan penyetoran.',
+        name: 'Pencocokan 1-Lawan-1, Urutan Tanggal Kronologis & Setor Lintas Bulan',
+        detail: 'Catatan pajak diurutkan otomatis secara kronologis berdasarkan tanggal transaksi. Mendukung skenario pungutan akhir bulan (misal November) yang baru disetor di bulan berikutnya (misal Desember): baris pungutan tetap terbaca "Sudah Setor" dan baris setornya tercatat rapi pada bulan penyetoran.',
       },
       {
         name: 'Carry-Forward Saldo Awal Bulan & Tombol Filter Status',
