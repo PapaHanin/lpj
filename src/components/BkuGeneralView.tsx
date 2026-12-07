@@ -12,9 +12,15 @@ import {
   Sparkles,
   RotateCcw,
   RotateCw,
+  ShieldAlert,
+  ShieldCheck,
+  X,
+  CheckCircle2,
+  AlertTriangle,
 } from 'lucide-react';
 import { useLpjStore } from '../store/lpjStore';
 import { buildMonthlyDinasBooks } from '../utils/dinasBooksBuilder';
+import { auditLpjBooks } from '../utils/lpjAuditUtils';
 import { formatRupiah } from '../utils/terbilang';
 import { exportLpjToExcel } from '../utils/excelExport';
 import { triggerPrint } from '../utils/printHelper';
@@ -40,17 +46,27 @@ export const BkuGeneralView: React.FC = () => {
     undoSnapshots,
     redoSnapshots,
     toggleTampilkanTarikTunaiDiBku,
+    setPajakRows,
+    showToast,
   } = useLpjStore();
 
   const [selectedMonthKey, setSelectedMonthKey] = useState<string>('ALL');
   const [selectedTxIds, setSelectedTxIds] = useState<string[]>([]);
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [isAuditModalOpen, setIsAuditModalOpen] = useState<boolean>(false);
 
   // Mesin Akuntansi Terpadu Format Dinas 2026 (Sinkron 4 Buku, Perbedaan = Rp 0)
   const monthlyDinasBooks = useMemo(
     () => buildMonthlyDinasBooks(transactions, pajakRows, profile),
     [transactions, pajakRows, profile]
   );
+
+  // Pemeriksa LPJ Anti-Koreksi Dinas (Poin 3, 4, 5, 6)
+  const lpjAuditReport = useMemo(
+    () => auditLpjBooks(transactions, pajakRows, profile),
+    [transactions, pajakRows, profile]
+  );
+  const totalAuditFindings = lpjAuditReport.findings.length;
 
   // Filter pencarian
   const totalMatches = useMemo(() => {
@@ -147,9 +163,30 @@ export const BkuGeneralView: React.FC = () => {
           </button>
 
           <button
+            onClick={() => setIsAuditModalOpen(true)}
+            className={`flex items-center space-x-1.5 text-xs font-black px-3 py-2 rounded-xl transition active:scale-95 cursor-pointer border shadow-md ${
+              totalAuditFindings > 0
+                ? 'bg-rose-600/95 hover:bg-rose-500 text-white border-rose-300'
+                : 'bg-emerald-700/90 hover:bg-emerald-600 text-emerald-50 border-emerald-400/60'
+            }`}
+            title="Periksa selisih pajak, tanggal setor vs pungutan, urutan nomor bukti, dan tanggal di luar periode"
+          >
+            {totalAuditFindings > 0 ? (
+              <ShieldAlert className="w-4 h-4 text-amber-300" />
+            ) : (
+              <ShieldCheck className="w-4 h-4 text-emerald-300" />
+            )}
+            <span>
+              {totalAuditFindings > 0
+                ? `Pemeriksa LPJ (${totalAuditFindings})`
+                : 'Pemeriksa LPJ: Aman'}
+            </span>
+          </button>
+
+          <button
             onClick={toggleTampilkanTarikTunaiDiBku}
             className={`flex items-center space-x-1.5 text-xs font-bold px-3 py-2 rounded-xl transition active:scale-95 cursor-pointer border ${
-              profile.tampilkanTarikTunaiDiBku !== false
+              profile.tampilkanTarikTunaiDiBku === true
                 ? 'bg-emerald-600/90 hover:bg-emerald-600 text-white border-emerald-400 shadow-md'
                 : 'bg-sky-950/80 hover:bg-sky-900 text-sky-200 border-sky-700/60'
             }`}
@@ -157,13 +194,13 @@ export const BkuGeneralView: React.FC = () => {
           >
             <span
               className={`w-2 h-2 rounded-full ${
-                profile.tampilkanTarikTunaiDiBku !== false
+                profile.tampilkanTarikTunaiDiBku === true
                   ? 'bg-amber-300 animate-pulse'
                   : 'bg-sky-400'
               }`}
             />
             <span>
-              Tarik Tunai: {profile.tampilkanTarikTunaiDiBku !== false ? 'AKTIF' : 'NON-AKTIF'}
+              Tarik Tunai: {profile.tampilkanTarikTunaiDiBku === true ? 'AKTIF' : 'NON-AKTIF'}
             </span>
           </button>
 
@@ -366,7 +403,7 @@ export const BkuGeneralView: React.FC = () => {
                         <tr
                           key={item.id}
                           className={`hover:bg-amber-50/40 transition text-black font-sans ${
-                            isSelected ? 'bg-amber-100/70' : ''
+                            isSelected ? 'bg-amber-100/70' : isInitial ? 'bg-amber-50/70' : ''
                           }`}
                         >
                           <td className="border border-black py-1.5 px-1 text-center print:hidden">
@@ -384,7 +421,7 @@ export const BkuGeneralView: React.FC = () => {
 
                           {/* Kolom 1: No */}
                           <td className="border border-black py-1.5 px-2 text-center font-medium">
-                            {item.no}
+                            {isInitial || item.no === 0 ? '-' : item.no}
                           </td>
 
                           {/* Kolom 2: Tanggal (dd/mm/yy) */}
@@ -731,6 +768,218 @@ export const BkuGeneralView: React.FC = () => {
         onClearSelection={() => setSelectedTxIds([])}
         transactionsInCurrentView={transactions}
       />
+
+      {/* Modal Pemeriksa LPJ (Anti-Koreksi Dinas Poin 3, 4, 5, 6) */}
+      {isAuditModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4 print:hidden">
+          <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 max-w-3xl w-full max-h-[88vh] flex flex-col overflow-hidden text-slate-900">
+            <div className="bg-[#1b324d] text-white px-6 py-4 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                {totalAuditFindings > 0 ? (
+                  <ShieldAlert className="w-6 h-6 text-amber-400 shrink-0" />
+                ) : (
+                  <ShieldCheck className="w-6 h-6 text-emerald-400 shrink-0" />
+                )}
+                <div>
+                  <h3 className="text-base font-black">
+                    Pemeriksa LPJ Otomatis (Anti-Koreksi Dinas)
+                  </h3>
+                  <p className="text-xs text-sky-200">
+                    Memeriksa akurasi pajak (Poin 3), logika tanggal (Poin 4), nomor bukti terlewat/yatim (Poin 5), dan tanggal periode dana (Poin 6).
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsAuditModalOpen(false)}
+                className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white cursor-pointer"
+                title="Tutup"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-4">
+              {/* Ringkasan 4 Poin Pemeriksaan */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                <div className="p-3 rounded-2xl border border-slate-200 bg-slate-50">
+                  <div className="text-[11px] font-bold text-slate-500">Poin 3 • Hitung Pajak</div>
+                  <div
+                    className={`text-lg font-black mt-0.5 ${
+                      lpjAuditReport.countsByPoint[3] > 0 ? 'text-rose-600' : 'text-emerald-600'
+                    }`}
+                  >
+                    {lpjAuditReport.countsByPoint[3] > 0
+                      ? `${lpjAuditReport.countsByPoint[3]} Temuan`
+                      : 'Sesuai'}
+                  </div>
+                </div>
+                <div className="p-3 rounded-2xl border border-slate-200 bg-slate-50">
+                  <div className="text-[11px] font-bold text-slate-500">Poin 4 • Tanggal Logis</div>
+                  <div
+                    className={`text-lg font-black mt-0.5 ${
+                      lpjAuditReport.countsByPoint[4] > 0 ? 'text-rose-600' : 'text-emerald-600'
+                    }`}
+                  >
+                    {lpjAuditReport.countsByPoint[4] > 0
+                      ? `${lpjAuditReport.countsByPoint[4]} Temuan`
+                      : 'Sesuai'}
+                  </div>
+                </div>
+                <div className="p-3 rounded-2xl border border-slate-200 bg-slate-50">
+                  <div className="text-[11px] font-bold text-slate-500">Poin 5 • Urutan Bukti</div>
+                  <div
+                    className={`text-lg font-black mt-0.5 ${
+                      lpjAuditReport.countsByPoint[5] > 0 ? 'text-amber-600' : 'text-emerald-600'
+                    }`}
+                  >
+                    {lpjAuditReport.countsByPoint[5] > 0
+                      ? `${lpjAuditReport.countsByPoint[5]} Temuan`
+                      : 'Sesuai'}
+                  </div>
+                </div>
+                <div className="p-3 rounded-2xl border border-slate-200 bg-slate-50">
+                  <div className="text-[11px] font-bold text-slate-500">Poin 6 • Periode Nota</div>
+                  <div
+                    className={`text-lg font-black mt-0.5 ${
+                      lpjAuditReport.countsByPoint[6] > 0 ? 'text-amber-600' : 'text-emerald-600'
+                    }`}
+                  >
+                    {lpjAuditReport.countsByPoint[6] > 0
+                      ? `${lpjAuditReport.countsByPoint[6]} Temuan`
+                      : 'Sesuai'}
+                  </div>
+                </div>
+              </div>
+
+              {lpjAuditReport.totalTaxShortfall > 0 && (
+                <div className="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-900 font-bold flex items-center justify-between gap-2">
+                  <span>Estimasi total kekurangan hitung/setor pajak terdeteksi:</span>
+                  <span className="font-mono text-sm font-black">
+                    {formatRupiah(lpjAuditReport.totalTaxShortfall)}
+                  </span>
+                </div>
+              )}
+
+              {totalAuditFindings === 0 ? (
+                <div className="p-8 rounded-2xl bg-emerald-50 border border-emerald-200 text-center space-y-2">
+                  <CheckCircle2 className="w-10 h-10 text-emerald-600 mx-auto" />
+                  <h4 className="text-sm font-black text-emerald-950">
+                    Semua Pemeriksaan Format Dinas Lolos
+                  </h4>
+                  <p className="text-xs text-emerald-800 max-w-md mx-auto">
+                    Tidak ditemukan selisih hitungan pajak, tanggal setor mendahului pungutan, nomor kuitansi hilang/yatim, maupun tanggal nota di luar periode dana masuk.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {lpjAuditReport.findings.map((finding) => (
+                    <div
+                      key={finding.id}
+                      className={`p-3.5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                        finding.severity === 'error'
+                          ? 'bg-rose-50/70 border-rose-200'
+                          : 'bg-amber-50/80 border-amber-200'
+                      }`}
+                    >
+                      <div className="space-y-1 text-xs">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span
+                            className={`text-[10px] font-black px-2 py-0.5 rounded-md ${
+                              finding.severity === 'error'
+                                ? 'bg-rose-600 text-white'
+                                : 'bg-amber-500 text-slate-950'
+                            }`}
+                          >
+                            POIN {finding.pointNumber}
+                          </span>
+                          <span className="font-black text-slate-900 flex items-center gap-1">
+                            <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                            {finding.title}
+                          </span>
+                        </div>
+                        <p className="text-slate-700 leading-relaxed">{finding.detail}</p>
+                      </div>
+
+                      <div className="shrink-0">
+                        {finding.recommendedAction === 'buka_pajak' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsAuditModalOpen(false);
+                              setActiveTab('bku-pajak');
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-purple-900 hover:bg-purple-800 text-amber-300 text-xs font-bold cursor-pointer"
+                          >
+                            Buka Buku Pajak
+                          </button>
+                        )}
+                        {finding.recommendedAction === 'urutkan_kw' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsAuditModalOpen(false);
+                              openSwapRenumberModal(undefined, undefined, 'shift');
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-black cursor-pointer"
+                          >
+                            Ganti &amp; Urutkan
+                          </button>
+                        )}
+                        {finding.recommendedAction === 'bersihkan_pajak_yatim' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const orphanSet = new Set(lpjAuditReport.orphanTaxRowIds);
+                              setPajakRows(pajakRows.filter((p) => !orphanSet.has(p.id)));
+                              showToast({
+                                type: 'success',
+                                title: 'Baris Pajak Yatim Dibersihkan',
+                                message: `${orphanSet.size} baris pajak tanpa transaksi induk berhasil dihapus.`,
+                              });
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer"
+                          >
+                            Bersihkan Pajak Yatim
+                          </button>
+                        )}
+                        {finding.recommendedAction === 'edit_tx' && finding.txId && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const target = transactions.find((t) => t.id === finding.txId);
+                              setIsAuditModalOpen(false);
+                              if (target) openTransactionModal(target);
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs font-bold cursor-pointer"
+                          >
+                            Edit Transaksi
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-xs">
+              <span className="text-slate-600">
+                {lpjAuditReport.earliestDanaMasukDate
+                  ? `Awal periode Dana Masuk tercatat: ${lpjAuditReport.earliestDanaMasukDate}`
+                  : 'Belum ada transaksi Dana Masuk Bank tercatat.'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsAuditModalOpen(false)}
+                className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold cursor-pointer"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

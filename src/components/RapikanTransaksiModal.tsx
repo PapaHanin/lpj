@@ -25,7 +25,13 @@ import { extractMonthAndYear } from '../utils/dateUtils';
 import { createBackupPayload, downloadBackupJson } from '../utils/backupStorage';
 import { buildMonthlyDinasBooks } from '../utils/dinasBooksBuilder';
 
-type FilterTab = 'NEEDS_CLEANUP' | 'MISSING_TOKO' | 'HAS_SUBITEMS' | 'ALREADY_DINAS' | 'ALL';
+type FilterTab =
+  | 'NEEDS_CLEANUP'
+  | 'TAX_MISMATCH'
+  | 'MISSING_TOKO'
+  | 'HAS_SUBITEMS'
+  | 'ALREADY_DINAS'
+  | 'ALL';
 
 const PAGE_SIZE = 50;
 
@@ -83,8 +89,9 @@ export const RapikanTransaksiModal: React.FC = () => {
     const initialChecked = new Set<string>();
     baseProposals.forEach((p) => {
       if (
-        p.needsCleanup &&
-        (p.proposedUraian.trim() !== p.oldUraian.trim() || p.proposedNominal !== p.nominal)
+        (p.needsCleanup &&
+          (p.proposedUraian.trim() !== p.oldUraian.trim() || p.proposedNominal !== p.nominal)) ||
+        p.hasTaxMismatch
       ) {
         initialChecked.add(p.txId);
       }
@@ -146,18 +153,21 @@ export const RapikanTransaksiModal: React.FC = () => {
   // Statistik ringkas
   const stats = useMemo(() => {
     let needsCleanup = 0;
+    let taxMismatch = 0;
     let missingToko = 0;
     let hasSubItems = 0;
     let alreadyDinas = 0;
     liveProposals.forEach((p) => {
       if (p.needsCleanup) needsCleanup++;
+      if (p.hasTaxMismatch) taxMismatch++;
       if (p.missingToko) missingToko++;
       if (p.hasSubItems) hasSubItems++;
-      if (p.detectedCategory === 'SUDAH_DINAS') alreadyDinas++;
+      if (p.detectedCategory === 'SUDAH_DINAS' && !p.hasTaxMismatch) alreadyDinas++;
     });
     return {
       total: liveProposals.length,
       needsCleanup,
+      taxMismatch,
       missingToko,
       hasSubItems,
       alreadyDinas,
@@ -168,10 +178,12 @@ export const RapikanTransaksiModal: React.FC = () => {
   const filteredProposals = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return liveProposals.filter((p) => {
-      if (filterTab === 'NEEDS_CLEANUP' && !p.needsCleanup) return false;
+      if (filterTab === 'NEEDS_CLEANUP' && !p.needsCleanup && !p.hasTaxMismatch) return false;
+      if (filterTab === 'TAX_MISMATCH' && !p.hasTaxMismatch) return false;
       if (filterTab === 'MISSING_TOKO' && !p.missingToko) return false;
       if (filterTab === 'HAS_SUBITEMS' && !p.hasSubItems) return false;
-      if (filterTab === 'ALREADY_DINAS' && p.detectedCategory !== 'SUDAH_DINAS') return false;
+      if (filterTab === 'ALREADY_DINAS' && (p.detectedCategory !== 'SUDAH_DINAS' || p.hasTaxMismatch))
+        return false;
 
       if (selectedMonth !== 'ALL') {
         const my = extractMonthAndYear(p.tanggal);
@@ -180,7 +192,7 @@ export const RapikanTransaksiModal: React.FC = () => {
       }
 
       if (q) {
-        const hay = `${p.nomorBukti} ${p.tanggal} ${p.oldUraian} ${p.proposedUraian} ${p.proposedPenerima} ${p.subItemsSummary} ${p.nominal} ${p.proposedNominal}`.toLowerCase();
+        const hay = `${p.nomorBukti} ${p.tanggal} ${p.oldUraian} ${p.proposedUraian} ${p.proposedPenerima} ${p.subItemsSummary} ${p.taxMismatchSummary} ${p.nominal} ${p.proposedNominal}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -199,7 +211,7 @@ export const RapikanTransaksiModal: React.FC = () => {
     return filteredProposals.slice(start, start + PAGE_SIZE);
   }, [filteredProposals, safePage]);
 
-  // Hitung jumlah baris terpilih yang benar-benar mengalami perubahan
+  // Hitung jumlah baris terpilih yang benar-benar mengalami perubahan (termasuk penyelarasan pajak terkait)
   const readyUpdates = useMemo(() => {
     const applyNominal = nominalMode === 'DPP_TAMBAH_PAJAK' && updatePengeluaranWithTax;
     return liveProposals
@@ -208,7 +220,8 @@ export const RapikanTransaksiModal: React.FC = () => {
         (p) =>
           p.proposedUraian.trim() !== p.oldUraian.trim() ||
           p.proposedPenerima.trim() !== p.oldPenerima.trim() ||
-          (applyNominal && p.proposedNominal !== p.nominal)
+          (applyNominal && p.proposedNominal !== p.nominal) ||
+          (updateLinkedTaxRows && p.hasTaxMismatch)
       )
       .map((p) => ({
         id: p.txId,
@@ -216,7 +229,7 @@ export const RapikanTransaksiModal: React.FC = () => {
         penerima: p.proposedPenerima.trim(),
         pengeluaran: applyNominal && p.proposedNominal !== p.nominal ? p.proposedNominal : undefined,
       }));
-  }, [liveProposals, selectedIds, nominalMode, updatePengeluaranWithTax]);
+  }, [liveProposals, selectedIds, nominalMode, updatePengeluaranWithTax, updateLinkedTaxRows]);
 
   const saldoImpactPreview = useMemo(() => {
     if (!isRapikanModalOpen) {
@@ -395,10 +408,11 @@ export const RapikanTransaksiModal: React.FC = () => {
             </div>
             <div>
               <h2 className="text-base sm:text-lg font-black tracking-wide text-white">
-                Rapikan Transaksi Lama ke Format Dinas 2026
+                Rapikan Transaksi &amp; Pajak ke Format Dinas 2026
               </h2>
               <p className="text-xs text-purple-200 mt-0.5">
-                Secara bawaan, tombol ini <strong>HANYA merapikan teks uraian &amp; nama toko</strong> tanpa mengubah nominal uang Anda. Alternatif lebih mudah: langsung pakai <strong>Edit (ikon pensil)</strong> di baris transaksi atau langsung gunakan <strong>Form Input 3 Langkah</strong> saat input baru.
+                Selain merapikan uraian BKU &amp; nama toko tanpa mengubah nominal uang Anda, fitur ini juga{' '}
+                <strong>menyelaraskan uraian dan tarif pajak belum setor di Buku Pajak</strong> agar cocok dengan belanjanya.
               </p>
             </div>
           </div>
@@ -576,6 +590,7 @@ export const RapikanTransaksiModal: React.FC = () => {
             <div className="flex flex-wrap items-center gap-1.5">
               {[
                 { id: 'NEEDS_CLEANUP' as FilterTab, label: `Perlu Dirapikan (${stats.needsCleanup})` },
+                { id: 'TAX_MISMATCH' as FilterTab, label: `Pajak Tidak Sesuai (${stats.taxMismatch})` },
                 { id: 'MISSING_TOKO' as FilterTab, label: `Toko Kosong (${stats.missingToko})` },
                 { id: 'HAS_SUBITEMS' as FilterTab, label: `Punya Rincian Nota (${stats.hasSubItems})` },
                 { id: 'ALREADY_DINAS' as FilterTab, label: `Sudah Dinas (${stats.alreadyDinas})` },
@@ -588,6 +603,8 @@ export const RapikanTransaksiModal: React.FC = () => {
                   className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
                     filterTab === tab.id
                       ? 'bg-purple-950 text-amber-300 border-purple-950 shadow-xs'
+                      : tab.id === 'TAX_MISMATCH' && stats.taxMismatch > 0
+                      ? 'bg-rose-50 text-rose-800 border-rose-300 hover:bg-rose-100'
                       : 'bg-white text-slate-700 border-slate-300 hover:bg-purple-50'
                   }`}
                 >
@@ -703,10 +720,11 @@ export const RapikanTransaksiModal: React.FC = () => {
                       nominalMode === 'DPP_TAMBAH_PAJAK' &&
                       updatePengeluaranWithTax &&
                       row.proposedNominal !== row.nominal;
-                    const hasDiff =
+                    const hasTextOrNominalDiff =
                       row.proposedUraian.trim() !== row.oldUraian.trim() ||
                       row.proposedPenerima.trim() !== row.oldPenerima.trim() ||
                       applyNominal;
+                    const hasDiff = hasTextOrNominalDiff || (updateLinkedTaxRows && row.hasTaxMismatch);
 
                     return (
                       <tr
@@ -762,7 +780,7 @@ export const RapikanTransaksiModal: React.FC = () => {
                           <div className="flex flex-wrap items-center gap-1">
                             <span
                               className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${
-                                row.detectedCategory === 'SUDAH_DINAS'
+                                row.detectedCategory === 'SUDAH_DINAS' && !row.hasTaxMismatch
                                   ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                                   : 'bg-purple-50 text-purple-900 border-purple-200'
                               }`}
@@ -775,6 +793,11 @@ export const RapikanTransaksiModal: React.FC = () => {
                               </span>
                             )}
                           </div>
+                          {row.hasTaxMismatch && (
+                            <div className="text-[10.5px] text-rose-900 bg-rose-50 border border-rose-300 rounded-lg px-2 py-1 leading-snug">
+                              <strong>Pajak Tidak Sesuai:</strong> {row.taxMismatchSummary}
+                            </div>
+                          )}
                           {row.hasSubItems && (
                             <div className="text-[10.5px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-2 py-1 leading-snug">
                               <strong>Rincian Nota:</strong> {row.subItemsSummary}
@@ -821,7 +844,11 @@ export const RapikanTransaksiModal: React.FC = () => {
                                 hasDiff ? 'text-amber-700' : 'text-slate-400'
                               }`}
                             >
-                              {hasDiff ? '✓ Siap diperbarui' : 'Tidak ada perubahan teks'}
+                              {row.hasTaxMismatch && updateLinkedTaxRows && !hasTextOrNominalDiff
+                                ? '✓ Siap selaraskan uraian & tarif pajak sesuai belanja'
+                                : hasDiff
+                                ? '✓ Siap diperbarui'
+                                : 'Tidak ada perubahan teks'}
                             </span>
                           </div>
                         </td>
@@ -883,7 +910,9 @@ export const RapikanTransaksiModal: React.FC = () => {
                   onChange={(e) => setUpdateLinkedTaxRows(e.target.checked)}
                   className="w-4 h-4 accent-purple-900 rounded"
                 />
-                <span>Sekaligus rapikan uraian &amp; nominal pajak di baris Buku Pajak terkait</span>
+                <span>
+                  Sekaligus rapikan &amp; selaraskan uraian serta tarif pajak di Buku Pajak sesuai belanja
+                </span>
               </label>
             </div>
           </div>

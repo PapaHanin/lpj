@@ -96,6 +96,18 @@ export function formatToSlashDate(input: string | Date): string {
     }
   }
 
+  // 1b. DD/MM/YY or D/M/YY -> assume 20YY
+  const shortSlashMatch = cleaned.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2})$/);
+  if (shortSlashMatch) {
+    const d = parseInt(shortSlashMatch[1], 10);
+    const m = parseInt(shortSlashMatch[2], 10);
+    const yy = parseInt(shortSlashMatch[3], 10);
+    const y = 2000 + yy;
+    if (d >= 1 && d <= 31 && m >= 1 && m <= 12) {
+      return `${pad2(d)}/${pad2(m)}/${y}`;
+    }
+  }
+
   // 2. ISO YYYY-MM-DD
   const isoMatch = cleaned.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
   if (isoMatch) {
@@ -196,6 +208,18 @@ export function indonesianDateToIso(str: string): string {
     }
   }
 
+  // 1b. DD/MM/YY or D/M/YY -> assume 20YY
+  const shortSlashMatch = cleaned.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2})$/);
+  if (shortSlashMatch) {
+    const day = parseInt(shortSlashMatch[1], 10);
+    const month = parseInt(shortSlashMatch[2], 10);
+    const yy = parseInt(shortSlashMatch[3], 10);
+    const year = 2000 + yy;
+    if (day >= 1 && day <= 31 && month >= 1 && month <= 12) {
+      return `${year}-${pad2(month)}-${pad2(day)}`;
+    }
+  }
+
   // 2. Already YYYY-MM-DD
   const isoMatch = cleaned.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (isoMatch) {
@@ -270,6 +294,19 @@ export function extractMonthAndYear(tanggal: string): { month: string; year: num
     }
   }
 
+  // 1b. Try DD/MM/YY or D/M/YY
+  const shortSlashMatch = trimmed.match(/(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2})(?!\d)/);
+  if (shortSlashMatch) {
+    const monthIdx = parseInt(shortSlashMatch[2], 10) - 1;
+    const year = 2000 + parseInt(shortSlashMatch[3], 10);
+    if (monthIdx >= 0 && monthIdx < 12) {
+      return {
+        month: BULAN_LIST[monthIdx],
+        year,
+      };
+    }
+  }
+
   // 2. Try "DD [Bulan] YYYY" or "[Bulan] YYYY"
   for (const m of BULAN_LIST) {
     if (new RegExp(`\\b${m}\\b`, 'i').test(trimmed)) {
@@ -309,3 +346,52 @@ export function extractMonthAndYear(tanggal: string): { month: string; year: num
 
   return null;
 }
+
+/**
+ * Extract any inline dates written inside text/uraian
+ * (e.g. "tanggal 05/06/2026", "05/06/26", "5 Juni 2026")
+ * returned as normalized DD/MM/YYYY strings.
+ */
+export function extractInlineDatesFromText(text: string): string[] {
+  if (!text) return [];
+  const results: string[] = [];
+  const seen = new Set<string>();
+
+  const addDate = (raw: string) => {
+    const formatted = formatToSlashDate(raw);
+    if (/^\d{2}\/\d{2}\/\d{4}$/.test(formatted) && !seen.has(formatted)) {
+      seen.add(formatted);
+      results.push(formatted);
+    }
+  };
+
+  // Match DD/MM/YYYY or DD-MM-YYYY
+  const fullSlashRegex = /\b(\d{1,2})[\/\-](\d{1,2})[\/\-](20\d{2})\b/g;
+  let m: RegExpExecArray | null;
+  while ((m = fullSlashRegex.exec(text)) !== null) {
+    const d = parseInt(m[1], 10);
+    const mo = parseInt(m[2], 10);
+    if (d >= 1 && d <= 31 && mo >= 1 && mo <= 12) {
+      addDate(`${m[1]}/${m[2]}/${m[3]}`);
+    }
+  }
+
+  // Match DD/MM/YY
+  const shortSlashRegex = /\b(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2})\b/g;
+  while ((m = shortSlashRegex.exec(text)) !== null) {
+    const d = parseInt(m[1], 10);
+    const mo = parseInt(m[2], 10);
+    if (d >= 1 && d <= 31 && mo >= 1 && mo <= 12) {
+      addDate(`${m[1]}/${m[2]}/${m[3]}`);
+    }
+  }
+
+  // Match "5 Juni 2026" / "19 Agustus 2026"
+  const textDateRegex = /\b(\d{1,2})\s+(Januari|Februari|Maret|April|Mei|Juni|Juli|Agustus|September|Oktober|November|Nopember|Desember)\s+(20\d{2})\b/gi;
+  while ((m = textDateRegex.exec(text)) !== null) {
+    addDate(`${m[1]} ${m[2]} ${m[3]}`);
+  }
+
+  return results;
+}
+

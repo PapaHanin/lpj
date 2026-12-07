@@ -29,7 +29,7 @@ import {
 import * as XLSX from 'xlsx';
 import { useLpjStore } from '../store/lpjStore';
 import { PajakRowItem, JenisPajak, JenisBuktiPajak } from '../types';
-import { formatToSlashDate } from '../utils/dateUtils';
+import { formatToSlashDate, indonesianDateToIso } from '../utils/dateUtils';
 import {
   hitungPajakDariBruto,
   detectTaxForTransaction,
@@ -285,6 +285,19 @@ export const BkuPajakView: React.FC = () => {
     e.preventDefault();
     if (!setorTargetRow) return;
     const cleanTgl = formatToSlashDate(setorTanggal);
+    const pungutSlash = formatToSlashDate(setorTargetRow.tanggal);
+    const pungutIso = indonesianDateToIso(pungutSlash);
+    const setorIso = indonesianDateToIso(cleanTgl);
+
+    if (pungutIso && setorIso && setorIso < pungutIso) {
+      showToast({
+        type: 'warning',
+        title: 'Tanggal Setor Tidak Logis',
+        message: `Tanggal setor (${cleanTgl}) tidak boleh lebih awal dari tanggal pungutan/terima (${pungutSlash}).`,
+      });
+      return;
+    }
+
     markTaxRowAsPaid(setorTargetRow.id, {
       tanggalSetor: cleanTgl,
       nomorBuktiSetor: setorNomorBukti.trim() || 'BPN-001',
@@ -1249,10 +1262,11 @@ export const BkuPajakView: React.FC = () => {
                 3. Belanja yang Masuk BKU Pajak
               </p>
               <ul className="text-purple-200/90 text-[11px] space-y-1 list-disc list-inside">
-                <li><strong>Material Toko &amp; Kayu (&gt; Rp 2 Jt):</strong> Kena <strong>PPN (11%) + PPh 22 (1,5%)</strong>. Belanja &le; Rp 2 Juta bebas pajak.</li>
-                <li><strong>PPh Final 4(2) (4%):</strong> Jasa Perencana, Pengawas &amp; Borongan Fisik.</li>
+                <li><strong>Material Toko &amp; Kayu (DPP &gt; Rp 2 Jt):</strong> Kena <strong>PPN (11%) + PPh 22 (1,5%)</strong>. DPP &le; Rp 2 Jt (Bruto &le; Rp 2,22 Jt) bebas pajak.</li>
+                <li><strong>Konsumsi / Rapat:</strong> Kena <strong>PBJT Pajak Daerah (10%)</strong> dari DPP.</li>
+                <li><strong>PPh Final 4(2) (3,5% / 4%):</strong> Jasa Perencana &amp; Pengawas Ber-SKA (3,5%), Non-SKA &amp; Borongan Fisik (4%).</li>
                 <li><strong>PPh 23 (2%):</strong> Sewa Alat / Molen / Angkutan.</li>
-                <li><strong>PPh 21 (2,5%):</strong> Tenaga Ahli / Fasilitator Non-PNS.</li>
+                <li><strong>PPh 21:</strong> Fasilitator / Non-PNS (2,5%), ASN Gol III (5%), ASN Gol IV (15%), ASN Gol I/II (0%).</li>
               </ul>
             </div>
           </div>
@@ -2816,6 +2830,19 @@ export const BkuPajakView: React.FC = () => {
                   className="w-full border-2 border-emerald-500/40 rounded-xl px-3 py-2 font-mono font-bold"
                 />
               </div>
+
+              {(() => {
+                const pIso = indonesianDateToIso(formatToSlashDate(setorTargetRow.tanggal));
+                const sIso = indonesianDateToIso(formatToSlashDate(setorTanggal));
+                if (pIso && sIso && sIso < pIso) {
+                  return (
+                    <div className="bg-rose-50 border border-rose-300 text-rose-800 rounded-xl p-2.5 text-[11px] font-bold">
+                      Tanggal setor tidak boleh lebih awal dari tanggal pungutan ({formatToSlashDate(setorTargetRow.tanggal)}).
+                    </div>
+                  );
+                }
+                return null;
+              })()}
 
               <p className="text-[11px] text-slate-600 leading-relaxed">
                 Otomatis membuat baris penyetoran di <strong>Buku Pembantu Pajak</strong>, <strong>BKU Umum</strong>, dan <strong>{setorTargetRow.metodeSumber === 'BANK' ? 'Buku Bank' : 'Buku Pembantu Kas Tunai'}</strong> secara sinkron.

@@ -428,6 +428,15 @@ export interface DetectedTaxItem {
  */
 export function isUpahTukang(t: Transaction): boolean {
   if (detectHonorP2spTaxProfile(t.uraian).matched) return false;
+  const uLower = (t.uraian || '').toLowerCase();
+  // Jangan anggap sebagai upah tukang bebas pajak jika jelas merupakan objek pajak khusus lain
+  if (
+    /\b(?:perencana|pengawas|konsultan|gambar\s+kerja|rencana\s+anggaran|konsumsi|pbjt|makan\s+dan\s+minum|snack|katering|catering|sewa\s+(?:molen|alat|mesin|pick\s*up|truk|kendaraan)|borongan|subkon|kontraktor|pihak\s+ketiga|fasilitator|tenaga\s+ahli|tim\s+teknis|narasumber)\b/i.test(
+      uLower
+    )
+  ) {
+    return false;
+  }
   if (t.jenisBiaya === 'Upah' || (t.jenisBiaya as string) === 'UPAH') return true;
   const penerima = (t.penerima || '').toLowerCase();
   if (
@@ -438,7 +447,6 @@ export function isUpahTukang(t: Transaction): boolean {
   ) {
     return true;
   }
-  const uLower = (t.uraian || '').toLowerCase();
   const upahKeywords = [
     'upah',
     'tukang',
@@ -667,17 +675,14 @@ export function detectTaxForTransaction(t: Transaction): DetectedTaxItem[] {
   const items: DetectedTaxItem[] = [];
 
   // ATURAN 0: TRANSAKSI BEBAS PUNGUT / SIPLAH / DPP DI BAWAH 2 JUTA
-  if (
-    uLower.includes('tidak dipungut') ||
+  const isExplicitBebasPungut =
     uLower.includes('siplah') ||
-    uLower.includes('dpp di bawah') ||
-    uLower.includes('bebas pajak')
-  ) {
-    return [];
-  }
-
-  // ATURAN 1: UPAH TUKANG TIDAK DIBERIKAN PAJAK (BEBAS PAJAK / JANGAN MASUK BKU PAJAK)
-  if (isUpahTukang(t)) {
+    uLower.includes('bebas pajak') ||
+    uLower.includes('tidak dipungut pajak oleh sekolah');
+  const isDppDiBawahNote =
+    (uLower.includes('dpp di bawah') || uLower.includes('tidak dipungut')) &&
+    Math.round((nominal * 100) / 111) <= 2_000_000;
+  if (isExplicitBebasPungut || isDppDiBawahNote) {
     return [];
   }
 
@@ -708,15 +713,25 @@ export function detectTaxForTransaction(t: Transaction): DetectedTaxItem[] {
     return items;
   }
 
-  // ATURAN 2: JASA KONSULTAN PERENCANA & PENGAWAS KONSTRUKSI (PPh Final 4(2) 3,5% SKA / 4% Non-SKA)
+  // ATURAN 2: JASA KONSULTAN PERENCANA & PENGAWAS KONSTRUKSI (PPh Final 4(2) 3,5% SKA/SBU default, atau 4% jika eksplisit Non-SKA)
+  // Kecualikan jika uraian eksplisit adalah Honorarium/ASN/Golongan (mis. "Honor Pembina P2SP ASN Gol 4a - Pengawas")
+  const preHonorProfile = detectHonorP2spTaxProfile(t.uraian);
   if (
-    uLower.includes('perencana') ||
-    uLower.includes('pengawas') ||
-    uLower.includes('konsultan') ||
-    uLower.includes('gambar kerja') ||
-    uLower.includes('rencana anggaran')
+    !preHonorProfile.matched &&
+    (uLower.includes('perencana') ||
+      uLower.includes('pengawas') ||
+      uLower.includes('konsultan') ||
+      uLower.includes('gambar kerja') ||
+      uLower.includes('rencana anggaran'))
   ) {
-    const isSka = uLower.includes('3,5') || uLower.includes('3.5') || uLower.includes('memiliki ska');
+    const isExplicitNonSka =
+      uLower.includes('non-ska') ||
+      uLower.includes('non ska') ||
+      uLower.includes('tanpa ska') ||
+      uLower.includes('tidak memiliki ska') ||
+      uLower.includes('tanpa sertifikat') ||
+      /\b4\s*%/.test(uLower);
+    const isSka = !isExplicitNonSka;
     const persen = isSka ? 3.5 : 4;
     const dpp =
       explicitDpp && explicitDpp > 0 && Math.abs(nominal - explicitDpp) <= 50
@@ -732,7 +747,7 @@ export function detectTaxForTransaction(t: Transaction): DetectedTaxItem[] {
       label,
       persen,
       nominal: nominalPajak,
-      keterangan: `PPh Final Pasal 4(2) Jasa Konsultan Konstruksi ${isSka ? '3,5% (SKA)' : '4%'}`,
+      keterangan: `PPh Final Pasal 4(2) Jasa Konsultan Konstruksi ${isSka ? '3,5% (SKA)' : '4% (Non-SKA)'}`,
     });
     return items;
   }
@@ -834,23 +849,24 @@ export function detectTaxForTransaction(t: Transaction): DetectedTaxItem[] {
     return items;
   }
 
+  // ATURAN 5C: UPAH TUKANG HARIAN / SWAKELOLA TIDAK DIBERIKAN PAJAK (BEBAS PAJAK / JANGAN MASUK BKU PAJAK)
+  if (isUpahTukang(t)) {
+    return [];
+  }
+
   // ATURAN 6: MATERIAL PASIR & BATU TIDAK DIBERIKAN PAJAK
   // DAN SELAIN ITU (MATERIAL TOKO, KAYU, SEMEN, BESI, DLL.) DIKENAKAN PPN (11%) + PPh 22 (1,5%) JIKA BELANJA > RP 2 JUTA
   let taxableNominal = 0;
   let hasOtherGoods = false;
-  let allSubItemsTaxable = false;
 
   if (t.subItems && t.subItems.length > 0) {
     // Jika ada rincian subItems: pisahkan item pasir & batu (bebas) dengan material lainnya
     let taxableSum = 0;
-    let exemptCount = 0;
     t.subItems.forEach((sub) => {
       const isExempt = isPasirOrBatuItem(sub.nama) || /upah|tukang|ongkos/i.test(sub.nama);
       if (!isExempt) {
         hasOtherGoods = true;
         taxableSum += sub.subtotal || 0;
-      } else {
-        exemptCount++;
       }
     });
 
@@ -858,7 +874,6 @@ export function detectTaxForTransaction(t: Transaction): DetectedTaxItem[] {
     if (!hasOtherGoods) {
       return [];
     }
-    allSubItemsTaxable = exemptCount === 0;
     taxableNominal = taxableSum;
   } else {
     // Tanpa subItems: periksa uraian transaksi
@@ -885,7 +900,6 @@ export function detectTaxForTransaction(t: Transaction): DetectedTaxItem[] {
       return [];
     }
 
-    allSubItemsTaxable = true;
     taxableNominal = nominal;
   }
 
@@ -897,9 +911,13 @@ export function detectTaxForTransaction(t: Transaction): DetectedTaxItem[] {
       Math.abs(Math.round(explicitDpp * 1.11) - taxableNominal) <= 50 ||
       Math.abs(Math.round(explicitDpp * 1.11) - nominal) <= 50);
 
-  if (explicitMatchesTaxable && (allSubItemsTaxable || Math.abs(explicitDpp! - taxableNominal) <= 50)) {
+  if (explicitMatchesTaxable) {
     if (explicitDpp! > 2_000_000) {
-      const ppn = Math.round(explicitDpp! * 0.11);
+      const ppn =
+        Math.abs(Math.round(explicitDpp! * 1.11) - taxableNominal) <= 50 &&
+        Math.abs(taxableNominal - explicitDpp!) > 50
+          ? Math.max(0, taxableNominal - explicitDpp!)
+          : Math.round(explicitDpp! * 0.11);
       const pph22 = Math.round(explicitDpp! * 0.015);
       items.push({
         jenisPajak: 'PPN',
@@ -920,11 +938,11 @@ export function detectTaxForTransaction(t: Transaction): DetectedTaxItem[] {
     return [];
   }
 
-  // Batas nominal belanja toko/kayu/material: DI ATAS 2 JUTA (> Rp 2.000.000)
+  // Batas bebas pajak belanja material (PMK 58/59): DPP <= Rp 2.000.000 (atau Bruto <= Rp 2.220.000)
   // Nilai belanja kuitansi bruto sudah termasuk PPN:
   // DPP = round(100/111 * Nilai Belanja), PPN = Nilai Belanja - DPP, PPh 22 = round(1.5% * DPP)
-  if (taxableNominal > 2_000_000) {
-    const dpp = Math.round((taxableNominal * 100) / 111);
+  const dpp = Math.round((taxableNominal * 100) / 111);
+  if (dpp > 2_000_000) {
     const ppn = Math.max(0, taxableNominal - dpp);
     const pph22 = Math.round(dpp * 0.015);
 
@@ -949,7 +967,7 @@ export function detectTaxForTransaction(t: Transaction): DetectedTaxItem[] {
     return items;
   }
 
-  // Belanja <= Rp 2.000.000 bebas pajak
+  // Belanja dengan DPP <= Rp 2.000.000 bebas pajak
   return [];
 }
 
@@ -1375,12 +1393,49 @@ export function groupPajakRowsByMonthlyBooks(
       }
     }
 
-    // Urutkan kronologis berdasarkan tanggal (tetap mempertahankan urutan Pungutan -> Setor pada tanggal yang sama)
+    // Urutkan kronologis berdasarkan tanggal dengan tie-breaker deterministik:
+    // tanggal -> urutan kuitansi / transaksi induk -> peran (Belanja Induk 0 -> Pungutan 1 -> Setor 2)
+    const txSeqById = new Map<string, number>();
+    const txOrderById = new Map<string, number>();
+    (transactions || []).forEach((tx, idx) => {
+      const m = (tx.nomorBukti || '').match(/(\d+)/);
+      txSeqById.set(tx.id, m ? parseInt(m[1], 10) : 999000 + idx);
+      txOrderById.set(tx.id, idx);
+    });
+    const origIndexMap = new Map<string, number>();
+    effectiveRows.forEach((r, idx) => origIndexMap.set(r.id, idx));
+
+    const getPajakSeq = (r: PajakRowItem): number => {
+      if (r.linkedTxId && txSeqById.has(r.linkedTxId)) {
+        return txSeqById.get(r.linkedTxId)!;
+      }
+      const m = (r.nomorBukti || '').match(/(\d+)$/) || (r.nomorBukti || '').match(/(\d+)/);
+      return m ? parseInt(m[1], 10) : 999999;
+    };
+    const getPajakRoleRank = (r: PajakRowItem): number => {
+      const isTax =
+        r.isTaxRow !== undefined
+          ? r.isTaxRow
+          : Boolean(r.isNihilTax) ||
+            /^(diterima|dibayarkan|dipungut|pungutan|potongan|disetor|setor|ppn|pph)/i.test(
+              (r.uraian || '').trim()
+            );
+      if (!isTax) return 0; // Baris Induk Belanja
+      if (r.pengeluaran > 0 && (r.penerimaan || 0) === 0) return 2; // Setor
+      return 1; // Pungutan / Potongan
+    };
+
     effectiveRows.sort((a, b) => {
       const da = indonesianDateToIso(a.tanggal) || '9999-99-99';
       const db = indonesianDateToIso(b.tanggal) || '9999-99-99';
       if (da !== db) return da.localeCompare(db);
-      return 0;
+      const seqA = getPajakSeq(a);
+      const seqB = getPajakSeq(b);
+      if (seqA !== seqB) return seqA - seqB;
+      const roleA = getPajakRoleRank(a);
+      const roleB = getPajakRoleRank(b);
+      if (roleA !== roleB) return roleA - roleB;
+      return (origIndexMap.get(a.id) ?? 0) - (origIndexMap.get(b.id) ?? 0);
     });
 
     const computedRowsForMonth: ComputedPajakRow[] = [];

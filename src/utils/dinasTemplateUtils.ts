@@ -13,7 +13,12 @@ import {
   formatToSlashDate,
 } from './dateUtils';
 import { isTarikTunaiOrSp2d } from './calculations';
-import { detectHonorP2spTaxProfile, isPasirOrBatuItem } from './pajakUtils';
+import {
+  canonicalJenisPajak,
+  detectHonorP2spTaxProfile,
+  detectTaxForTransaction,
+  isPasirOrBatuItem,
+} from './pajakUtils';
 
 export type DinasBuktiPrefix = 'TF' | 'CEK' | 'KW' | 'NT' | 'SPL' | 'BPN' | 'BPD';
 
@@ -929,6 +934,8 @@ export interface LegacyTransactionCleanupProposal {
   proposedPenerima: string;
   proposedUraian: string;
   linkedPajakCount: number;
+  hasTaxMismatch: boolean;
+  taxMismatchSummary: string;
 }
 
 const GENERIC_PENERIMA_PLACEHOLDERS = new Set([
@@ -1287,20 +1294,25 @@ export function buildProposalForLegacyTransaction(
     }
   }
 
+  const taxAssessment = assessLinkedTaxConsistencyForTx(tx, pajakRows);
+
   // Jika sebelumnya sudah format Dinas DAN tidak ada perubahan nominal maupun rincian nota/toko baru
   const hasNewRincianToUpgrade =
     hasSubItems && !uLower.includes(subItemsSummary.split(',')[0].split(' dan ')[0].trim().toLowerCase());
 
   const hasNominalChange = proposedNominal !== nominal;
   let needsCleanup =
-    (proposedUraian.trim() !== (tx.uraian || '').trim() || hasNominalChange) &&
-    (!alreadyDinas || hasNewRincianToUpgrade || hasNominalChange || overrideToko !== undefined);
+    ((proposedUraian.trim() !== (tx.uraian || '').trim() || hasNominalChange) &&
+      (!alreadyDinas || hasNewRincianToUpgrade || hasNominalChange || overrideToko !== undefined)) ||
+    taxAssessment.hasTaxMismatch;
 
   if (alreadyDinas && !hasNewRincianToUpgrade && !hasNominalChange && overrideToko === undefined) {
     detectedCategory = 'SUDAH_DINAS';
-    categoryLabel = 'Sudah Format Dinas';
+    categoryLabel = taxAssessment.hasTaxMismatch
+      ? 'Format Dinas (Pajak Perlu Diselaraskan)'
+      : 'Sudah Format Dinas';
     proposedUraian = tx.uraian;
-    needsCleanup = false;
+    needsCleanup = taxAssessment.hasTaxMismatch;
   }
 
   const missingToko =
@@ -1331,6 +1343,8 @@ export function buildProposalForLegacyTransaction(
     proposedPenerima,
     proposedUraian,
     linkedPajakCount: linkedTaxes.length,
+    hasTaxMismatch: taxAssessment.hasTaxMismatch,
+    taxMismatchSummary: taxAssessment.taxMismatchReasons.join(' • '),
   };
 }
 
@@ -1394,11 +1408,195 @@ export function buildUpdatedLinkedPajakUraian(
       : `Potongan PPh 4 ayat (2) ${cleanDesc}`;
   }
 
-  // PPh 21 / 23 / lainnya: cukup pastikan nama toko/penerima ikut masuk jika belum ada
+  if (jp.includes('23') || uOld.includes('pph 23') || uOld.includes('pasal 23')) {
+    return isSetor
+      ? `Setor PPh 23 atas ${cleanDesc}`
+      : `Potongan PPh 23 (2%) atas ${cleanDesc}`;
+  }
+
+  if (jp.includes('21') || uOld.includes('pph 21') || uOld.includes('pasal 21')) {
+    const isUpahStyle = /^potongan\s+pph\s*21\s+upah/i.test(uOld) || /^diterima\s+pph\s*21/i.test(uOld);
+    if (isUpahStyle && !isTaxUraianMismatchedWithBelanja(pajakRow.uraian, newTxUraian, newPenerima)) {
+      if (newPenerima && !uOld.includes(newPenerima.toLowerCase())) {
+        return `${pajakRow.uraian} - ${newPenerima}`;
+      }
+      return pajakRow.uraian;
+    }
+    return isSetor
+      ? `Setor PPh 21 atas ${cleanDesc}`
+      : `Potongan PPh 21 atas ${cleanDesc}`;
+  }
+
+  // Fallback jenis pajak lainnya: cukup pastikan nama toko/penerima ikut masuk jika belum ada
   if (newPenerima && !uOld.includes(newPenerima.toLowerCase())) {
     return `${pajakRow.uraian} - ${newPenerima}`;
   }
   return pajakRow.uraian;
+}
+
+const TAX_URAIAN_STOPWORDS = new Set([
+  'pembayaran',
+  'pembelian',
+  'belanja',
+  'bayar',
+  'pekerjaan',
+  'jasa',
+  'biaya',
+  'honor',
+  'upah',
+  'potongan',
+  'pungutan',
+  'setor',
+  'disetor',
+  'pajak',
+  'pasal',
+  'ayat',
+  'tarif',
+  'diterima',
+  'atas',
+  'dana',
+  'untuk',
+  'yang',
+  'dari',
+  'dengan',
+  'atau',
+  'pada',
+  'bulan',
+  'tahap',
+  'tahun',
+  'nota',
+  'kwitansi',
+  'kuitansi',
+  'faktur',
+  'rehab',
+  'ruang',
+  'kelas',
+  'sekolah',
+  'kegiatan',
+  'keperluan',
+  'non-ska',
+  'pbjt',
+  'pph',
+  'ppn',
+]);
+
+function extractItemKeywordsFromTxUraian(txUraian: string, txPenerima?: string): string[] {
+  let clean = (txUraian || '')
+    .replace(/\s*\((?:DPP|Non-SKA|tidak dipungut pajak oleh sekolah)[^)]*\)\s*$/i, '')
+    .trim();
+  if (txPenerima?.trim()) {
+    const escapedToko = txPenerima.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    clean = clean.replace(new RegExp(`\\s*-\\s*${escapedToko}\\s*$`, 'i'), '').trim();
+  }
+  const tokens = clean
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 4 && !TAX_URAIAN_STOPWORDS.has(w) && !/^\d+$/.test(w));
+  return Array.from(new Set(tokens));
+}
+
+export function isTaxUraianMismatchedWithBelanja(
+  pajakUraian: string,
+  txUraian: string,
+  txPenerima?: string
+): boolean {
+  const pu = (pajakUraian || '').trim();
+  const puLower = pu.toLowerCase();
+  if (!pu || !txUraian) return false;
+
+  // Baris setor generik "Disetor ... ke Kas Negara/Daerah via NTPN/NTPD" tidak mencantumkan rincian barang
+  if (/^(?:disetor|dibayarkan)\s+.+ke\s+kas\s+(?:negara|daerah)/i.test(pu)) {
+    return false;
+  }
+
+  const penerimaTrimmed = (txPenerima || '').trim();
+  if (
+    penerimaTrimmed &&
+    !puLower.includes(penerimaTrimmed.toLowerCase()) &&
+    !/^diterima\s+/i.test(puLower)
+  ) {
+    return true;
+  }
+
+  const keywords = extractItemKeywordsFromTxUraian(txUraian, txPenerima);
+  if (keywords.length > 0) {
+    const anyKeywordFound = keywords.some((kw) => puLower.includes(kw));
+    if (!anyKeywordFound) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+export function assessLinkedTaxConsistencyForTx(
+  tx: Transaction,
+  pajakRows: PajakRowItem[]
+): { hasTaxMismatch: boolean; taxMismatchReasons: string[] } {
+  const linkedTaxRows = pajakRows.filter(
+    (p) =>
+      p.isTaxRow &&
+      !p.isNihilTax &&
+      (p.linkedTxId
+        ? p.linkedTxId === tx.id
+        : Boolean(tx.nomorBukti) &&
+          Boolean(p.nomorBukti) &&
+          p.nomorBukti?.trim() === tx.nomorBukti?.trim())
+  );
+  if (linkedTaxRows.length === 0) {
+    return { hasTaxMismatch: false, taxMismatchReasons: [] };
+  }
+
+  const reasons: string[] = [];
+  const detectedTaxes =
+    tx.jenis === 'PENGELUARAN' && !isTarikTunaiOrSp2d(tx)
+      ? detectTaxForTransaction(tx)
+      : [];
+
+  linkedTaxRows.forEach((p) => {
+    if (isTaxUraianMismatchedWithBelanja(p.uraian, tx.uraian, tx.penerima)) {
+      reasons.push('Uraian pajak tidak sesuai belanja');
+    }
+
+    const isPungutan = p.penerimaan > 0 && (p.pengeluaran || 0) === 0;
+    if (isPungutan && tx.jenis === 'PENGELUARAN' && !isTarikTunaiOrSp2d(tx)) {
+      const pJp = canonicalJenisPajak(p.jenisPajak, p.uraian);
+      const hasPartnerSetor =
+        p.statusSetor === 'SUDAH' &&
+        pajakRows.some(
+          (s) =>
+            s.id !== p.id &&
+            s.isTaxRow !== false &&
+            s.pengeluaran === p.penerimaan &&
+            (s.penerimaan || 0) === 0 &&
+            (!p.linkedTxId || !s.linkedTxId || p.linkedTxId === s.linkedTxId) &&
+            canonicalJenisPajak(s.jenisPajak, s.uraian) === pJp
+        );
+
+      if (!hasPartnerSetor) {
+        const matched = detectedTaxes.find(
+          (d) => canonicalJenisPajak(d.jenisPajak, d.label) === pJp
+        );
+        if (matched) {
+          if (Math.abs(p.penerimaan - matched.nominal) > 2) {
+            reasons.push(
+              `Nominal ${p.jenisPajak || 'pajak'}: Rp ${p.penerimaan.toLocaleString('id-ID')} → Rp ${matched.nominal.toLocaleString('id-ID')}`
+            );
+          }
+        } else if (detectedTaxes.length === 0) {
+          reasons.push('Belanja bebas pajak namun masih ada baris belum setor');
+        } else {
+          reasons.push(`Jenis pajak (${p.jenisPajak || 'lama'}) berbeda dengan kategori belanja`);
+        }
+      }
+    }
+  });
+
+  const uniqueReasons = Array.from(new Set(reasons));
+  return {
+    hasTaxMismatch: uniqueReasons.length > 0,
+    taxMismatchReasons: uniqueReasons,
+  };
 }
 
 export type SubItemTaxAddonMode =
@@ -1504,6 +1702,8 @@ export type SmartManualCategoryKind =
   | 'MATERIAL_PPN'
   | 'KONSUMSI_PBJT'
   | 'JASA_PPH4'
+  | 'BORONGAN_PPH4'
+  | 'SEWA_PPH23'
   | 'HONOR_PPH21'
   | 'HONOR_BEBAS'
   | 'UPAH'
@@ -1597,13 +1797,40 @@ export function inferSmartManualMeta(params: {
     };
   }
 
-  if (/\b(?:perencana|pengawas|konsultan)\b/i.test(uLower)) {
+  if (
+    !honorProfile.matched &&
+    /\b(?:perencana|pengawas|konsultan|gambar\s+kerja|rencana\s+anggaran)\b/i.test(uLower)
+  ) {
     return {
       suggestedJenisBiaya: 'Operasional',
       categoryKind: 'JASA_PPH4',
       reasonLabel: 'Jasa Konstruksi — otomatis dikenakan PPh 4 ayat (2) 3,5%',
       taxableNominal: nominal,
       suggestedPrefix,
+    };
+  }
+
+  if (
+    /\b(?:sewa\s+molen|sewa\s+alat|sewa\s+mesin|sewa\s+pick\s*up|sewa\s+truk|sewa\s+kendaraan)\b/i.test(
+      uLower
+    )
+  ) {
+    return {
+      suggestedJenisBiaya: 'Alat',
+      categoryKind: 'SEWA_PPH23',
+      reasonLabel: 'Sewa Alat / Molen / Kendaraan — otomatis dikenakan PPh 23 (2%)',
+      taxableNominal: nominal,
+      suggestedPrefix: 'KW',
+    };
+  }
+
+  if (/\b(?:borongan|subkon|kontraktor|pihak\s+ketiga)\b/i.test(uLower)) {
+    return {
+      suggestedJenisBiaya: 'Operasional',
+      categoryKind: 'BORONGAN_PPH4',
+      reasonLabel: 'Borongan Fisik / Kontraktor — otomatis dikenakan PPh 4 ayat (2) 4%',
+      taxableNominal: nominal,
+      suggestedPrefix: 'KW',
     };
   }
 
@@ -1623,6 +1850,16 @@ export function inferSmartManualMeta(params: {
       reasonLabel: honorProfile.label,
       taxableNominal: 0,
       suggestedPrefix,
+    };
+  }
+
+  if (/\b(?:fasilitator|tenaga\s+ahli|tim\s+teknis|narasumber)\b/i.test(uLower)) {
+    return {
+      suggestedJenisBiaya: 'Operasional',
+      categoryKind: 'HONOR_PPH21',
+      reasonLabel: 'Fasilitator / Tenaga Ahli Non-PNS — otomatis dikenakan PPh 21 (2,5%)',
+      taxableNominal: nominal,
+      suggestedPrefix: 'KW',
     };
   }
 
@@ -1726,6 +1963,7 @@ export function buildAutoTaxProposalForManualTx(
     nominalInput: number;
     taxNominalMode: 'BRUTO' | 'DPP';
     statusSetor?: 'BELUM' | 'SUDAH';
+    pph4Persen?: 3.5 | 4;
     subItems?: SubItem[];
   },
   transactions: Transaction[],
@@ -1741,6 +1979,7 @@ export function buildAutoTaxProposalForManualTx(
     nominalInput,
     taxNominalMode,
     statusSetor = 'BELUM',
+    pph4Persen,
     subItems,
   } = params;
 
@@ -1833,7 +2072,117 @@ export function buildAutoTaxProposalForManualTx(
 
   if (meta.categoryKind === 'JASA_PPH4') {
     const dpp = nominalInput;
-    const pph4 = Math.round(dpp * 0.035);
+    const isExplicitNonSkaText = /\b(?:non[\s\-]?ska|tanpa\s+ska|tanpa\s+sertifikat|4\s*%)\b/i.test(
+      uraian
+    );
+    const effectivePersen: 3.5 | 4 = pph4Persen ?? (isExplicitNonSkaText ? 4 : 3.5);
+    const pph4 = Math.round(dpp * (effectivePersen / 100));
+    const rateNote = effectivePersen === 4 && !isExplicitNonSkaText ? 'Non-SKA, ' : '';
+    const taxRows: Omit<PajakRowItem, 'id'>[] = [
+      {
+        tanggal: tglFull,
+        nomorBukti: noBuktiClean,
+        uraian: `Potongan PPh 4 ayat (2) ${cleanItemDesc}${tokoSuffix}`,
+        penerimaan: pph4,
+        pengeluaran: 0,
+        isTaxRow: true,
+        jenisPajak: 'PPH 4',
+        jenisBuktiPajak: 'Bukti Potong',
+        nomorBuktiPajak: getNextTaxDocNumber('BPU', tglFull, pajakRows),
+        statusSetor,
+        keteranganSetor: isSudahSetor ? undefined : 'Belum setor',
+        metodeSumber,
+      },
+    ];
+    if (isSudahSetor) {
+      taxRows.push({
+        tanggal: tglFull,
+        nomorBukti: getNextDinasBuktiNumber('BPN', tglFull, transactions, pajakRows, 0),
+        uraian: `Setor PPh 4 ayat (2) ${cleanItemDesc}${tokoSuffix}`,
+        penerimaan: 0,
+        pengeluaran: pph4,
+        isTaxRow: true,
+        jenisPajak: 'PPH 4',
+        jenisBuktiPajak: 'NTPN',
+        nomorBuktiPajak: '-',
+        statusSetor: 'SUDAH',
+        metodeSumber,
+      });
+    }
+    const finalUraian = /\(DPP/i.test(uraian)
+      ? syncDppAmountInUraian(uraian, dpp)
+      : `${cleanItemDesc}${tokoSuffix} (${rateNote}DPP ${formatRpDot(dpp)})`;
+
+    return {
+      eligible: true,
+      categoryKind: 'JASA_PPH4',
+      reasonLabel:
+        effectivePersen === 3.5
+          ? 'Jasa Konstruksi (Ber-SKA/SBU) — otomatis PPh 4 ayat (2) 3,5%'
+          : 'Jasa Konstruksi (Non-SKA) — PPh 4 ayat (2) 4%',
+      supportsBrutoVsDpp: false,
+      finalPengeluaran: nominalInput,
+      dpp,
+      ppnOrPbjtAdded: 0,
+      finalUraian,
+      taxRows,
+    };
+  }
+
+  if (meta.categoryKind === 'SEWA_PPH23') {
+    const dpp = nominalInput;
+    const pph23 = Math.round(dpp * 0.02);
+    const taxRows: Omit<PajakRowItem, 'id'>[] = [
+      {
+        tanggal: tglFull,
+        nomorBukti: noBuktiClean,
+        uraian: `Potongan PPh 23 (2%) atas ${cleanItemDesc}${tokoSuffix}`,
+        penerimaan: pph23,
+        pengeluaran: 0,
+        isTaxRow: true,
+        jenisPajak: 'PPH 23',
+        jenisBuktiPajak: 'Bukti Potong',
+        nomorBuktiPajak: getNextTaxDocNumber('BPU', tglFull, pajakRows),
+        statusSetor,
+        keteranganSetor: isSudahSetor ? undefined : 'Belum setor',
+        metodeSumber,
+      },
+    ];
+    if (isSudahSetor) {
+      taxRows.push({
+        tanggal: tglFull,
+        nomorBukti: getNextDinasBuktiNumber('BPN', tglFull, transactions, pajakRows, 0),
+        uraian: `Setor PPh 23 atas ${cleanItemDesc}${tokoSuffix}`,
+        penerimaan: 0,
+        pengeluaran: pph23,
+        isTaxRow: true,
+        jenisPajak: 'PPH 23',
+        jenisBuktiPajak: 'NTPN',
+        nomorBuktiPajak: '-',
+        statusSetor: 'SUDAH',
+        metodeSumber,
+      });
+    }
+    const finalUraian = /\(DPP/i.test(uraian)
+      ? syncDppAmountInUraian(uraian, dpp)
+      : `${cleanItemDesc}${tokoSuffix} (DPP ${formatRpDot(dpp)})`;
+
+    return {
+      eligible: true,
+      categoryKind: 'SEWA_PPH23',
+      reasonLabel: meta.reasonLabel,
+      supportsBrutoVsDpp: false,
+      finalPengeluaran: nominalInput,
+      dpp,
+      ppnOrPbjtAdded: 0,
+      finalUraian,
+      taxRows,
+    };
+  }
+
+  if (meta.categoryKind === 'BORONGAN_PPH4') {
+    const dpp = nominalInput;
+    const pph4 = Math.round(dpp * 0.04);
     const taxRows: Omit<PajakRowItem, 'id'>[] = [
       {
         tanggal: tglFull,
@@ -1871,7 +2220,7 @@ export function buildAutoTaxProposalForManualTx(
 
     return {
       eligible: true,
-      categoryKind: 'JASA_PPH4',
+      categoryKind: 'BORONGAN_PPH4',
       reasonLabel: meta.reasonLabel,
       supportsBrutoVsDpp: false,
       finalPengeluaran: nominalInput,
@@ -1884,9 +2233,9 @@ export function buildAutoTaxProposalForManualTx(
 
   if (meta.categoryKind === 'HONOR_PPH21') {
     const honorProfile = detectHonorP2spTaxProfile(uraian);
-    const persen = honorProfile.persen > 0 ? honorProfile.persen : 5;
+    const persen = honorProfile.persen > 0 ? honorProfile.persen : 2.5;
     const persenLabel = String(persen).replace('.', ',');
-    const golInfo = honorProfile.shortGol ? ` (${honorProfile.shortGol})` : '';
+    const golInfo = honorProfile.shortGol ? ` (${honorProfile.shortGol})` : ' (Non-PNS)';
     const dpp = nominalInput;
     const pph21 = Math.round(dpp * (persen / 100));
     const taxRows: Omit<PajakRowItem, 'id'>[] = [

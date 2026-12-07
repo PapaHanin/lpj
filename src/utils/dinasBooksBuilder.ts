@@ -55,18 +55,21 @@ export interface MonthlyDinasBook {
 
   // 1. BKU Umum (Bank + Tunai + Tarik Tunai 2 baris + Semua Pajak Non-Nihil)
   bkuRows: UnifiedDinasRow[];
+  saldoAwalBku: number;
   totalPenerimaanBku: number;
   totalPengeluaranBku: number;
   saldoAkhirBku: number;
 
   // 2. Buku Bank (Transaksi Bank + Tarik Tunai Keluar + Pajak Transaksi Bank)
   bankRows: UnifiedDinasRow[];
+  saldoAwalBank: number;
   totalPenerimaanBank: number;
   totalPengeluaranBank: number;
   saldoAkhirBank: number;
 
   // 3. Buku Pembantu Kas Tunai (Tarik Tunai Masuk + Transaksi Tunai + Pajak Transaksi Tunai)
   tunaiRows: UnifiedDinasRow[];
+  saldoAwalTunai: number;
   totalPenerimaanTunai: number;
   totalPengeluaranTunai: number;
   saldoAkhirTunai: number;
@@ -478,20 +481,24 @@ function buildSortedLedgerRows(
  */
 function finalizeLedgerRows(rows: UnifiedDinasRow[]): {
   rows: UnifiedDinasRow[];
+  saldoAwal: number;
   totalPenerimaan: number;
   totalPengeluaran: number;
   saldoAkhir: number;
 } {
   let runningSaldo = 0;
+  let saldoAwal = 0;
   let totalPenerimaan = 0;
   let totalPengeluaran = 0;
+  let rowNo = 1;
 
-  rows.forEach((r, idx) => {
-    r.no = idx + 1;
+  rows.forEach((r) => {
     if (r.isInitial) {
-      runningSaldo = r.penerimaan;
-      totalPenerimaan += r.penerimaan;
+      r.no = 0;
+      saldoAwal = r.saldo;
+      runningSaldo = r.saldo;
     } else {
+      r.no = rowNo++;
       runningSaldo += r.penerimaan - r.pengeluaran;
       totalPenerimaan += r.penerimaan;
       totalPengeluaran += r.pengeluaran;
@@ -501,6 +508,7 @@ function finalizeLedgerRows(rows: UnifiedDinasRow[]): {
 
   return {
     rows,
+    saldoAwal,
     totalPenerimaan,
     totalPengeluaran,
     saldoAkhir: runningSaldo,
@@ -519,7 +527,7 @@ export function buildMonthlyDinasBooks(
 ): MonthlyDinasBook[] {
   const baseMonthlyGroups = groupTransactionsByMonthlyBooks(transactions, profile);
   const monthlyPajakGroups = groupPajakRowsByMonthlyBooks(pajakRows, transactions, profile, true);
-  const showTarikTunaiInBku = profile.tampilkanTarikTunaiDiBku !== false;
+  const showTarikTunaiInBku = profile.tampilkanTarikTunaiDiBku === true;
 
   // Identifikasi seluruh baris pungutan pajak yang belum disetor lintas semua bulan
   // (mendukung setoran di bulan yang sama maupun setoran lintas bulan berikutnya, misal pungutan akhir Nov disetor awal Des).
@@ -644,18 +652,18 @@ export function buildMonthlyDinasBooks(
       }
     });
 
-    // Baris Saldo Awal bulan berjalan (untuk bulan ke-2 dst)
+    // Baris Saldo Awal bulan berjalan (untuk bulan ke-2 dst) — baris terpisah tanpa masuk kolom Penerimaan
     const initialBku: UnifiedDinasRow | null =
       !isFirstMonth && prevSaldoBku !== 0
         ? {
             id: `init-bku-${group.monthKey}`,
-            no: 1,
+            no: 0,
             tanggal: firstDateShort,
             tanggalFull: firstDateFull,
             sortDate: firstSortDate,
             uraian: `Saldo Awal Bulan ${group.monthName} (Sisa Saldo Bulan ${prevMonthName})`,
             nomorBukti: '-',
-            penerimaan: prevSaldoBku,
+            penerimaan: 0,
             pengeluaran: 0,
             saldo: prevSaldoBku,
             source: 'INITIAL',
@@ -667,13 +675,13 @@ export function buildMonthlyDinasBooks(
       !isFirstMonth && prevSaldoBank !== 0
         ? {
             id: `init-bank-${group.monthKey}`,
-            no: 1,
+            no: 0,
             tanggal: firstDateShort,
             tanggalFull: firstDateFull,
             sortDate: firstSortDate,
             uraian: `Saldo Awal Bank Bulan ${group.monthName} (Sisa Saldo Bulan ${prevMonthName})`,
             nomorBukti: '-',
-            penerimaan: prevSaldoBank,
+            penerimaan: 0,
             pengeluaran: 0,
             saldo: prevSaldoBank,
             source: 'INITIAL',
@@ -685,13 +693,13 @@ export function buildMonthlyDinasBooks(
       !isFirstMonth && prevSaldoTunai !== 0
         ? {
             id: `init-tunai-${group.monthKey}`,
-            no: 1,
+            no: 0,
             tanggal: firstDateShort,
             tanggalFull: firstDateFull,
             sortDate: firstSortDate,
             uraian: `Saldo Awal Kas Tunai Bulan ${group.monthName} (Sisa Saldo Bulan ${prevMonthName})`,
             nomorBukti: '-',
-            penerimaan: prevSaldoTunai,
+            penerimaan: 0,
             pengeluaran: 0,
             saldo: prevSaldoTunai,
             source: 'INITIAL',
@@ -783,14 +791,17 @@ export function buildMonthlyDinasBooks(
       tanggalTutupBuku: group.tanggalTutupBuku,
       closingDaySentence: closingInfo.kalimatLengkap,
       bkuRows: bkuFinal.rows,
+      saldoAwalBku: bkuFinal.saldoAwal,
       totalPenerimaanBku: bkuFinal.totalPenerimaan,
       totalPengeluaranBku: bkuFinal.totalPengeluaran,
       saldoAkhirBku: bkuFinal.saldoAkhir,
       bankRows: bankFinal.rows,
+      saldoAwalBank: bankFinal.saldoAwal,
       totalPenerimaanBank: bankFinal.totalPenerimaan,
       totalPengeluaranBank: bankFinal.totalPengeluaran,
       saldoAkhirBank: bankFinal.saldoAkhir,
       tunaiRows: tunaiFinal.rows,
+      saldoAwalTunai: tunaiFinal.saldoAwal,
       totalPenerimaanTunai: tunaiFinal.totalPenerimaan,
       totalPengeluaranTunai: tunaiFinal.totalPengeluaran,
       saldoAkhirTunai: tunaiFinal.saldoAkhir,

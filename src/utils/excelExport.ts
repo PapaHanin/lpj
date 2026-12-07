@@ -67,7 +67,7 @@ export function exportLpjToExcel(
 
       group.bkuRows.forEach((r) => {
         sheet1Rows.push([
-          r.no,
+          r.isInitial || r.no === 0 ? '-' : r.no,
           r.tanggal,
           r.uraian,
           r.nomorBukti,
@@ -201,7 +201,7 @@ export function exportLpjToExcel(
 
       group.tunaiRows.forEach((r) => {
         sheet2Rows.push([
-          r.no,
+          r.isInitial || r.no === 0 ? '-' : r.no,
           r.tanggal,
           r.uraian,
           r.nomorBukti,
@@ -291,7 +291,7 @@ export function exportLpjToExcel(
 
       group.bankRows.forEach((r) => {
         sheet3Rows.push([
-          r.no,
+          r.isInitial || r.no === 0 ? '-' : r.no,
           r.tanggal,
           r.uraian,
           r.nomorBukti,

@@ -24,8 +24,10 @@ import {
   formatToIndonesianDate,
   indonesianDateToIso,
   extractMonthAndYear,
+  extractInlineDatesFromText,
   BULAN_LIST,
 } from '../utils/dateUtils';
+import { getEarliestDanaMasukDate } from '../utils/lpjAuditUtils';
 import { extractTransactionHistory } from '../utils/transactionHistory';
 import { suggestBkuForDate, getHarmonizedDateForBku, parseBkuNumber } from '../utils/bkuUtils';
 import {
@@ -86,6 +88,7 @@ export const TransactionModal: React.FC = () => {
   const [manualAutoTaxEnabled, setManualAutoTaxEnabled] = useState<boolean>(true);
   const [manualAutoTaxMode, setManualAutoTaxMode] = useState<'BRUTO' | 'DPP'>('BRUTO');
   const [manualAutoTaxStatus, setManualAutoTaxStatus] = useState<'BELUM' | 'SUDAH'>('BELUM');
+  const [manualPph4Rate, setManualPph4Rate] = useState<3.5 | 4>(3.5);
 
   // Recommend Kwitansi number based on transaction date
   const handleRecommendKwFromDate = () => {
@@ -255,6 +258,7 @@ export const TransactionModal: React.FC = () => {
       setManualAutoTaxEnabled(true);
       setManualAutoTaxMode('BRUTO');
       setManualAutoTaxStatus('BELUM');
+      setManualPph4Rate(3.5);
 
       if (modalPreset?.metode === 'TARIK_TUNAI') {
         setNomorBukti(
@@ -587,6 +591,7 @@ export const TransactionModal: React.FC = () => {
         nominalInput: totalNominal,
         taxNominalMode: manualAutoTaxMode,
         statusSetor: manualAutoTaxStatus,
+        pph4Persen: manualPph4Rate,
         subItems: hasSubItems ? subItems : undefined,
       },
       transactions,
@@ -603,6 +608,7 @@ export const TransactionModal: React.FC = () => {
     nomorBukti,
     manualAutoTaxMode,
     manualAutoTaxStatus,
+    manualPph4Rate,
     hasSubItems,
     subItems,
     transactions,
@@ -615,6 +621,27 @@ export const TransactionModal: React.FC = () => {
       : totalNominal;
 
   const isRingkasMode = !transactionToEdit;
+
+  const prePeriodDateWarning = useMemo(() => {
+    if (metode === 'BANK' && jenis === 'PENERIMAAN') return null;
+    const earliest = getEarliestDanaMasukDate(transactions);
+    if (!earliest) return null;
+    const earliestIso = indonesianDateToIso(earliest);
+    if (!earliestIso) return null;
+
+    if (isoDate && isoDate < earliestIso) {
+      return `Tanggal transaksi (${tanggal}) lebih awal dari tanggal Dana Masuk pertama (${earliest}). Pastikan bukti dan keterangan tersedia jika dicatat sebelum dana cair.`;
+    }
+    const inlineDates = extractInlineDatesFromText(uraian || '');
+    const earlyInline = inlineDates.find((d) => {
+      const dIso = indonesianDateToIso(d);
+      return Boolean(dIso && dIso < earliestIso);
+    });
+    if (earlyInline) {
+      return `Tanggal nota di uraian (${earlyInline}) berada sebelum Dana Masuk pertama (${earliest}). Pemeriksa Dinas akan meminta penjelasan jika belanja dilakukan sebelum dana cair.`;
+    }
+    return null;
+  }, [metode, jenis, transactions, isoDate, tanggal, uraian]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -686,12 +713,37 @@ export const TransactionModal: React.FC = () => {
       finalUraian = syncDppAmountInUraian(uraian, syncedDppValue);
     } else if (
       transactionToEdit &&
-      /\(DPP\s+Rp[\d.]+/i.test(uraian) &&
       totalNominal > 0 &&
       totalNominal !== (transactionToEdit.pengeluaran || 0)
     ) {
-      let computedNewDpp = totalNominal;
-      if (/\+\s*PPN\s*11%/i.test(uraian)) {
+      if (/\(DPP\s+Rp[\d.]+/i.test(uraian)) {
+        let computedNewDpp = totalNominal;
+        if (/\+\s*PPN\s*11%/i.test(uraian)) {
+          const taxableBruto = hasSubItems
+            ? subItems.reduce(
+                (sum, s) =>
+                  isPasirOrBatuItem(s.nama || '') || /upah|tukang|ongkos/i.test(s.nama || '')
+                    ? sum
+                    : sum + (s.subtotal || 0),
+                0
+              )
+            : totalNominal;
+          computedNewDpp = Math.round((taxableBruto * 100) / 111);
+          if (computedNewDpp <= 2_000_000) {
+            finalUraian = uraian.replace(
+              /\s*\(DPP\s+Rp[\d.]+\s*\+\s*PPN\s*11%\)/i,
+              ' (DPP di bawah Rp2.000.000, tidak dipungut PPN/PPh 22)'
+            );
+          } else {
+            finalUraian = syncDppAmountInUraian(uraian, computedNewDpp);
+          }
+        } else if (/\+\s*PBJT\s*10%/i.test(uraian)) {
+          computedNewDpp = Math.round((totalNominal * 100) / 110);
+          finalUraian = syncDppAmountInUraian(uraian, computedNewDpp);
+        } else {
+          finalUraian = syncDppAmountInUraian(uraian, computedNewDpp);
+        }
+      } else if (/\(DPP di bawah Rp2\.000\.000[^)]*\)/i.test(uraian)) {
         const taxableBruto = hasSubItems
           ? subItems.reduce(
               (sum, s) =>
@@ -701,11 +753,14 @@ export const TransactionModal: React.FC = () => {
               0
             )
           : totalNominal;
-        computedNewDpp = Math.round((taxableBruto * 100) / 111);
-      } else if (/\+\s*PBJT\s*10%/i.test(uraian)) {
-        computedNewDpp = Math.round((totalNominal * 100) / 110);
+        const computedNewDpp = Math.round((taxableBruto * 100) / 111);
+        if (computedNewDpp > 2_000_000) {
+          finalUraian = uraian.replace(
+            /\s*\(DPP di bawah Rp2\.000\.000[^)]*\)/i,
+            ` (DPP Rp${computedNewDpp.toLocaleString('id-ID')} + PPN 11%)`
+          );
+        }
       }
-      finalUraian = syncDppAmountInUraian(uraian, computedNewDpp);
     }
 
     const payload = {
@@ -1033,6 +1088,12 @@ export const TransactionModal: React.FC = () => {
                   </div>
                 )}
 
+                {prePeriodDateWarning && (
+                  <div className="p-2.5 bg-rose-50 border border-rose-300 rounded-xl text-xs font-bold text-rose-900">
+                    Peringatan Periode Dana: {prePeriodDateWarning}
+                  </div>
+                )}
+
                 {autoFillNotice && (
                   <div className="p-2 bg-amber-50 border border-amber-300 rounded-xl flex items-center justify-between gap-2 text-xs text-amber-950">
                     <span>{autoFillNotice}</span>
@@ -1209,6 +1270,11 @@ export const TransactionModal: React.FC = () => {
                   Hari Ini ({getDefaultDateForRunningMonth().slashDate})
                 </button>
               </div>
+              {prePeriodDateWarning && (
+                <div className="mt-2 p-2 bg-rose-50 border border-rose-300 rounded-xl text-[11px] font-bold text-rose-900">
+                  Peringatan Periode Dana: {prePeriodDateWarning}
+                </div>
+              )}
             </div>
 
             <div>
@@ -1879,6 +1945,38 @@ export const TransactionModal: React.FC = () => {
                               }`}
                             >
                               Tambah Pajak di Atasnya
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {autoManualTaxPreview.categoryKind === 'JASA_PPH4' && (
+                        <div>
+                          <span className="block text-[10.5px] font-black text-purple-950 uppercase mb-1">
+                            Tarif PPh 4(2) Jasa Konstruksi:
+                          </span>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setManualPph4Rate(3.5)}
+                              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-black border cursor-pointer transition ${
+                                manualPph4Rate === 3.5
+                                  ? 'bg-purple-950 text-amber-300 border-purple-950'
+                                  : 'bg-white text-slate-700 border-purple-200 hover:bg-purple-50'
+                              }`}
+                            >
+                              Ber-SKA / SBU (3,5%)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setManualPph4Rate(4)}
+                              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-black border cursor-pointer transition ${
+                                manualPph4Rate === 4
+                                  ? 'bg-purple-950 text-amber-300 border-purple-950'
+                                  : 'bg-white text-slate-700 border-purple-200 hover:bg-purple-50'
+                              }`}
+                            >
+                              Non-SKA (4%)
                             </button>
                           </div>
                         </div>

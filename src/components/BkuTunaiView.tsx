@@ -438,7 +438,7 @@ export const BkuTunaiView: React.FC = () => {
                         <tr
                           key={row.id}
                           className={`hover:bg-amber-50/40 text-black transition ${
-                            isSelected ? 'bg-amber-100/70' : ''
+                            isSelected ? 'bg-amber-100/70' : row.isInitial ? 'bg-amber-50/70' : ''
                           }`}
                         >
                           <td className="border border-black py-1.5 px-1 text-center print:hidden">
@@ -455,7 +455,7 @@ export const BkuTunaiView: React.FC = () => {
                           </td>
 
                           <td className="border border-black py-1.5 px-2 text-center font-medium">
-                            {row.no}
+                            {row.isInitial || row.no === 0 ? '-' : row.no}
                           </td>
 
                           <td className="border border-black py-1.5 px-2 whitespace-nowrap font-mono text-center">

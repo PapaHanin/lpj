@@ -200,8 +200,8 @@ export const INITIAL_PROFILE: ProjectProfile = {
   namaPanitia: 'PANITIA PEMBANGUNAN SEKOLAH',
   namaKetuaP2S: 'I MADE SUWITA, S.Pd',
   tempatPelunasan: 'Palasa',
-  tampilkanTarikTunaiDiBku: true,
-  posisiTarikTunaiDiBku: 'kedua_sisi',
+  tampilkanTarikTunaiDiBku: false,
+  posisiTarikTunaiDiBku: 'penerimaan',
 };
 
 export const EMPTY_PROFILE: ProjectProfile = {
@@ -222,8 +222,8 @@ export const EMPTY_PROFILE: ProjectProfile = {
   namaKetuaP2S: 'Nama Ketua P2SP',
   namaPelaksana: 'Nama Pelaksana',
   tempatPelunasan: 'Kota/Kabupaten',
-  tampilkanTarikTunaiDiBku: true,
-  posisiTarikTunaiDiBku: 'kedua_sisi',
+  tampilkanTarikTunaiDiBku: false,
+  posisiTarikTunaiDiBku: 'penerimaan',
 };
 
 export const INITIAL_TRANSACTIONS: Transaction[] = [
@@ -740,23 +740,23 @@ export function groupTransactionsByMonthlyBooks(
 
     if (!isFirstMonth) {
       bkuInitialRow = {
-        no: bkuRowNo++,
+        no: 0,
         tanggal: firstDateStr,
-        uraian: `Sisa Saldo Bulan ${prevMonthName}`,
-        nomorBukti: '',
-        penerimaan: prevPenerimaanBku,
-        pengeluaran: prevPengeluaranBku,
+        uraian: `Saldo Awal Bulan ${monthName} (Sisa Saldo Bulan ${prevMonthName})`,
+        nomorBukti: '-',
+        penerimaan: 0,
+        pengeluaran: 0,
         saldo: prevSaldoBku,
         isInitialRow: true,
         transaction: {
           id: `initial-bku-${key}`,
           tanggal: firstDateStr,
-          uraian: `Sisa Saldo Bulan ${prevMonthName}`,
-          nomorBukti: '',
+          uraian: `Saldo Awal Bulan ${monthName} (Sisa Saldo Bulan ${prevMonthName})`,
+          nomorBukti: '-',
           metode: 'BANK',
           jenis: 'PENERIMAAN',
-          penerimaan: prevPenerimaanBku,
-          pengeluaran: prevPengeluaranBku,
+          penerimaan: 0,
+          pengeluaran: 0,
         },
       };
       bkuRows.push(bkuInitialRow);
@@ -827,12 +827,8 @@ export function groupTransactionsByMonthlyBooks(
       }
     });
 
-    const totalPenerimaanBku = isFirstMonth
-      ? monthPenerimaanBku
-      : prevPenerimaanBku + monthPenerimaanBku;
-    const totalPengeluaranBku = isFirstMonth
-      ? monthPengeluaranBku
-      : prevPengeluaranBku + monthPengeluaranBku;
+    const totalPenerimaanBku = monthPenerimaanBku;
+    const totalPengeluaranBku = monthPengeluaranBku;
 
     // 2. BKU Tunai
     const tunaiRows: BkuTunaiRow[] = [];
@@ -841,22 +837,22 @@ export function groupTransactionsByMonthlyBooks(
 
     if (!isFirstMonth) {
       tunaiInitialRow = {
-        no: tunaiRowNo++,
+        no: 0,
         tanggal: firstDateStr,
-        uraian: `Sisa Saldo Kas Tunai Bulan ${prevMonthName}`,
-        nomorBukti: '',
-        penerimaan: prevSaldoTunai,
+        uraian: `Saldo Awal Kas Tunai Bulan ${monthName} (Sisa Saldo Bulan ${prevMonthName})`,
+        nomorBukti: '-',
+        penerimaan: 0,
         pengeluaran: 0,
         saldo: prevSaldoTunai,
         isInitialRow: true,
         transaction: {
           id: `initial-tunai-${key}`,
           tanggal: firstDateStr,
-          uraian: `Sisa Saldo Kas Tunai Bulan ${prevMonthName}`,
-          nomorBukti: '',
+          uraian: `Saldo Awal Kas Tunai Bulan ${monthName} (Sisa Saldo Bulan ${prevMonthName})`,
+          nomorBukti: '-',
           metode: 'TUNAI',
           jenis: 'PENERIMAAN',
-          penerimaan: prevSaldoTunai,
+          penerimaan: 0,
           pengeluaran: 0,
         },
       };
@@ -897,9 +893,7 @@ export function groupTransactionsByMonthlyBooks(
       });
     });
 
-    const totalPenerimaanTunai = isFirstMonth
-      ? monthPenerimaanTunai
-      : prevSaldoTunai + monthPenerimaanTunai;
+    const totalPenerimaanTunai = monthPenerimaanTunai;
     const totalPengeluaranTunai = monthPengeluaranTunai;
 
     // 3. BK Bank
@@ -909,22 +903,22 @@ export function groupTransactionsByMonthlyBooks(
 
     if (!isFirstMonth) {
       bankInitialRow = {
-        no: bankRowNo++,
+        no: 0,
         tanggal: firstDateStr,
-        uraian: `Sisa Saldo Bank Bulan ${prevMonthName}`,
-        nomorBukti: '',
-        debet: prevSaldoBank,
+        uraian: `Saldo Awal Bank Bulan ${monthName} (Sisa Saldo Bulan ${prevMonthName})`,
+        nomorBukti: '-',
+        debet: 0,
         kredit: 0,
         saldo: prevSaldoBank,
         isInitialRow: true,
         transaction: {
           id: `initial-bank-${key}`,
           tanggal: firstDateStr,
-          uraian: `Sisa Saldo Bank Bulan ${prevMonthName}`,
-          nomorBukti: '',
+          uraian: `Saldo Awal Bank Bulan ${monthName} (Sisa Saldo Bulan ${prevMonthName})`,
+          nomorBukti: '-',
           metode: 'BANK',
           jenis: 'PENERIMAAN',
-          penerimaan: prevSaldoBank,
+          penerimaan: 0,
           pengeluaran: 0,
         },
       };
@@ -966,14 +960,12 @@ export function groupTransactionsByMonthlyBooks(
       });
     });
 
-    const totalDebetBank = isFirstMonth
-      ? monthDebetBank
-      : prevSaldoBank + monthDebetBank;
+    const totalDebetBank = monthDebetBank;
     const totalKreditBank = monthKreditBank;
 
     // Update cumulative for next month
-    cumulativePenerimaanBku = totalPenerimaanBku;
-    cumulativePengeluaranBku = totalPengeluaranBku;
+    cumulativePenerimaanBku = prevPenerimaanBku + monthPenerimaanBku;
+    cumulativePengeluaranBku = prevPengeluaranBku + monthPengeluaranBku;
 
     groups.push({
       monthKey: key,

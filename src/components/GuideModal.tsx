@@ -166,8 +166,8 @@ const GUIDE_SECTIONS: GuideSection[] = [
         desc: 'Gunakan tombol "Semua Bulan" atau pilih bulan tertentu di toolbar atas untuk fokus pada satu bulan tutup buku, serta gunakan kolom pencarian berdasarkan uraian, nomor bukti (KW/NT/TF/CEK), atau nominal.',
       },
       {
-        title: '4. Rapikan Format Dinas, Sisipkan Nomor, atau Undo/Redo',
-        desc: 'Jika ingin menyeragamkan transaksi lama gunakan "Rapikan Format Dinas" (tersedia pratinjau dampak saldo sebelum disimpan agar nominal & saldo kas tidak berubah di luar kendali). Bila ada kekeliruan, klik "Restore (Undo)" untuk mundur atau "Redo" untuk maju.',
+        title: '4. Rapikan Format Dinas, Selaraskan Pajak, atau Undo/Redo',
+        desc: 'Gunakan "Rapikan Format Dinas" untuk menyeragamkan uraian transaksi sekaligus menyelaraskan uraian dan tarif pajak belum setor (tab "Pajak Tidak Sesuai") agar cocok dengan belanja induknya. Tersedia pratinjau dampak saldo serta "Restore (Undo)" / "Redo".',
       },
     ],
     features: [
@@ -176,8 +176,16 @@ const GUIDE_SECTIONS: GuideSection[] = [
         detail: 'Memudahkan penghapusan massal, penukaran nomor 2 transaksi terpilih, atau pergeseran posisi transaksi langsung dari tabel BKU Umum.',
       },
       {
-        name: 'Tarik Tunai: AKTIF / NON-AKTIF',
-        detail: 'Mengatur apakah mutasi penarikan uang dari bank (CEK/SP2D) ditampilkan di BKU Umum atau hanya di BK Bank & BKU Tunai sesuai standar pemeriksa daerah.',
+        name: 'Saldo Awal Baris Terpisah (Tidak Membesar ke Penerimaan)',
+        detail: 'Sisa saldo bulan sebelumnya ditulis sebagai baris terpisah di awal bulan (No: -) dengan saldo awal di kolom Saldo tanpa dijumlahkan ulang ke kolom Total Penerimaan, sehingga total penerimaan tiap bulan murni dana masuk baru.',
+      },
+      {
+        name: 'Tarik Tunai: NON-AKTIF (Default) / AKTIF',
+        detail: 'Secara default dinonaktifkan agar penarikan uang Bank ke Kas Tunai (CEK/SP2D) tidak tercatat dua kali di BKU Umum maupun menggandakan Total Penerimaan Agustus; tetap tercatat sinkron di BK Bank dan BKU Tunai.',
+      },
+      {
+        name: 'Pemeriksa LPJ Otomatis (Anti-Koreksi Dinas)',
+        detail: 'Mendeteksi otomatis selisih hitung/kurang setor pajak (Poin 3), tanggal setor mendahului pungutan (Poin 4), nomor bukti hilang/terlewat/yatim (Poin 5), serta tanggal transaksi/nota sebelum Dana Masuk pertama (Poin 6).',
       },
       {
         name: 'Urutan Otomatis Belanja -> Pungutan -> Setor',
@@ -188,8 +196,8 @@ const GUIDE_SECTIONS: GuideSection[] = [
         detail: 'Menyisipkan nomor bukti di tengah urutan dan menggeser nomor berikutnya (+1) secara otomatis, menukar 2 nomor bukti, atau menyelaraskan tanggal BKU sekaligus menyinkronkan nomor bukti pada pajak pungutannya.',
       },
       {
-        name: 'Rapikan Format Dinas (Dengan Pratinjau Saldo)',
-        detail: 'Menyeragamkan ratusan uraian transaksi lama ke format Dinas dengan opsi aman (tanpa hitung ulang paksa bila tidak diminta) serta menampilkan simulasi perubahan saldo sebelum konfirmasi.',
+        name: 'Rapikan Format Dinas & Pajak Sesuai Belanja',
+        detail: 'Menyeragamkan uraian transaksi ke format Dinas dan mendeteksi baris pajak yang uraian atau tarif belum setornya tidak cocok dengan belanja induknya (tab "Pajak Tidak Sesuai") untuk diselaraskan dalam sekali klik.',
       },
       {
         name: 'Restore (Undo), Redo, Export Excel & Cetak PDF',
@@ -198,11 +206,11 @@ const GUIDE_SECTIONS: GuideSection[] = [
     ],
     tips: [
       'Selalu periksa bagian bawah tabel tutup buku setiap bulan: pastikan baris "Perbedaan" menunjukkan angka Rp 0,00 yang menandakan BKU Umum sudah seimbang 100% dengan Bank + Tunai.',
-      'Saat memakai fitur "Rapikan Format Dinas", selalu cek kotak simulasi dampak saldo di modal sebelum menekan tombol Terapkan.',
+      'Klik tombol "Pemeriksa LPJ" di toolbar BKU Umum sebelum mencetak atau mengirim LPJ untuk memastikan tidak ada koreksi Poin 3–6.',
     ],
     actionLabel: 'Buka BK Umum',
     targetTab: 'bku',
-    keywords: ['bku', 'bk umum', 'umum', 'centang', 'kotak centang', 'checklist', 'pilih semua', 'tarik tunai', 'rapikan', 'undo', 'redo', 'restore', 'urutkan', 'excel', 'urutan pajak', 'pungutan', 'setor'],
+    keywords: ['bku', 'bk umum', 'umum', 'centang', 'kotak centang', 'checklist', 'pilih semua', 'tarik tunai', 'saldo awal', 'pemeriksa lpj', 'audit', 'rapikan', 'undo', 'redo', 'restore', 'urutkan', 'excel', 'urutan pajak', 'pungutan', 'setor'],
   },
   {
     id: 'bku-tunai',
@@ -297,7 +305,7 @@ const GUIDE_SECTIONS: GuideSection[] = [
     steps: [
       {
         title: '1. Pahami Rumus & Tarif Pajak Resmi di Aplikasi',
-        desc: 'PPN 11% dihitung dari DPP (DPP × 11%, atau dari nilai bruto = Bruto × 11 / 111). PPh Pasal 22 (1,5%) = DPP × 1,5%. PPh Pasal 23 sewa/jasa = 2%. PPh Pasal 4(2) konstruksi/konsultan = 1,75% / 3,5% / 4%. PPh 21 = Honor PNS Gol I/II (0%), Non-PNS/Tenaga Ahli (2,5%), Honor PNS/ASN Gol III (5% Final), Honor PNS/ASN Gol IV (15% Final). Pajak Daerah / PBJT Konsumsi = 10% dari DPP (Bruto × 10 / 110).',
+        desc: 'PPN 11% dihitung dari DPP (DPP × 11%, atau dari nilai bruto = Bruto × 11 / 111). PPh Pasal 22 (1,5%) = DPP × 1,5%. PPh Pasal 23 sewa/jasa = 2%. PPh Pasal 4(2) konstruksi/konsultan = 3,5% (default Perencana/Pengawas ber-SKA/SBU) atau 4% (Non-SKA / Borongan Fisik) / 1,75% (kualifikasi kecil). PPh 21 = Honor PNS Gol I/II (0%), Non-PNS/Tenaga Ahli (2,5%), Honor PNS/ASN Gol III (5% Final), Honor PNS/ASN Gol IV (15% Final). Pajak Daerah / PBJT Konsumsi = 10% dari DPP (Bruto × 10 / 110).',
       },
       {
         title: '2. Setor Pajak Satuan atau Massal (Centang Semua → Tandai Sudah Setor)',
@@ -314,12 +322,12 @@ const GUIDE_SECTIONS: GuideSection[] = [
         detail: 'Jika Anda mengedit nominal, rincian item nota, atau harga barang (baik lewat tombol Edit maupun Daftar Bahan -> Ubah Harga) pada belanja yang pajaknya masih "Belum Setor", nilai pajak terkait otomatis menyesuaikan (termasuk ikut terhapus bila turun <= Rp2 juta atau bila jenis transaksinya berubah menjadi bebas pajak). Tautan pajak dikunci ke transaksi asalnya dan sisa baris setor template bulan lama yang tidak berpasangan dibersihkan otomatis agar tidak memicu Saldo Awal minus dari bulan sebelumnya.',
       },
       {
-        name: 'Pencocokan 1-Lawan-1, Urutan Tanggal Kronologis & Setor Lintas Bulan',
-        detail: 'Catatan pajak diurutkan otomatis secara kronologis berdasarkan tanggal transaksi. Mendukung skenario pungutan akhir bulan (misal November) yang baru disetor di bulan berikutnya (misal Desember): baris pungutan tetap terbaca "Sudah Setor" dan baris setornya tercatat rapi pada bulan penyetoran.',
+        name: 'Pencocokan 1-Lawan-1, Tanggal Setor Logis & Lintas Bulan',
+        detail: 'Catatan pajak diurutkan otomatis secara kronologis berdasarkan tanggal dan urutan bukti, serta mencegah tanggal setor dicatat lebih awal dari tanggal pungutan. Mendukung skenario pungutan akhir bulan (misal November) yang baru disetor di bulan berikutnya (misal Desember): baris pungutan tetap terbaca "Sudah Setor" dan baris setornya tercatat rapi pada bulan penyetoran.',
       },
       {
         name: 'Carry-Forward Saldo Awal Bulan & Tombol Filter Status',
-        detail: 'Sisa pajak belum setor dari bulan sebelumnya otomatis diteruskan menjadi Saldo Awal bulan berikutnya, dilengkapi filter "Semua / Belum Setor / Sudah Setor" dan aksi massal "Tandai Sudah Setor / Belum Setor".',
+        detail: 'Sisa pajak belum setor dari bulan sebelumnya otomatis diteruskan menjadi Saldo Awal bulan berikutnya, dilengkapi filter "Semua / Belum Setor / Sudah Setor" dan aksi massal "Tandai Sudah Setor / Belum Setor". Nilai belanja bruto tidak pernah dimasukkan ke kolom Pengeluaran pajak agar 10 kolom tetap konsisten.',
       },
     ],
     tips: [
