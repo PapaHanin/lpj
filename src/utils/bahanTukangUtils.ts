@@ -1,6 +1,7 @@
 import {
   Transaction,
   CustomBahanItem,
+  MasterBahanItem,
   AbsenMingguanTukang,
   HariKerjaRecord,
   PekerjaTukang,
@@ -997,3 +998,304 @@ export function extractDaftarBahan(
     };
   });
 }
+
+export const STANDARD_SATUAN_LIST: string[] = [
+  'Sak',
+  'Ret',
+  'Kbk',
+  'Trek',
+  'Batang',
+  'Lembar',
+  'Kg',
+  'Kaleng',
+  'Buah',
+  'Biji',
+  'Meter',
+  'Dus',
+  'Roll',
+  'Bungkus',
+  'Rim',
+  'Botol',
+  'Unit',
+  'Paket',
+  'Set',
+  'Ls',
+];
+
+export const MASTER_BAHAN_KATEGORI_LIST: string[] = [
+  'Material Alam',
+  'Semen & Perekat',
+  'Besi & Kawat',
+  'Kayu & Atap',
+  'Cat & Finishing',
+  'Keramik & Pipa',
+  'Listrik & Kunci',
+  'Alat Kerja',
+  'Konsumsi & ATK',
+  'Lainnya',
+];
+
+export const INITIAL_MASTER_BAHAN_LIST: MasterBahanItem[] = [
+  // Material Alam
+  { id: 'mb-1', namaBarang: 'Pasir Kasar', namaSatuan: 'Ret', harga: 900000, kategori: 'Material Alam' },
+  { id: 'mb-2', namaBarang: 'Pasir Cor', namaSatuan: 'Ret', harga: 900000, kategori: 'Material Alam' },
+  { id: 'mb-3', namaBarang: 'Pasir Halus', namaSatuan: 'Ret', harga: 850000, kategori: 'Material Alam' },
+  { id: 'mb-4', namaBarang: 'Pasir Pasang', namaSatuan: 'Ret', harga: 800000, kategori: 'Material Alam' },
+  { id: 'mb-5', namaBarang: 'Pasir Timbunan', namaSatuan: 'Ret', harga: 250000, kategori: 'Material Alam' },
+  { id: 'mb-6', namaBarang: 'Batu Pondasi', namaSatuan: 'Ret', harga: 800000, kategori: 'Material Alam' },
+  { id: 'mb-7', namaBarang: 'Batu Kali Pondasi', namaSatuan: 'Ret', harga: 950000, kategori: 'Material Alam' },
+  { id: 'mb-8', namaBarang: 'Kerikil / Split Cor', namaSatuan: 'Ret', harga: 1100000, kategori: 'Material Alam' },
+  { id: 'mb-9', namaBarang: 'Sirtu / Timbunan', namaSatuan: 'Ret', harga: 650000, kategori: 'Material Alam' },
+  { id: 'mb-10', namaBarang: 'Bata Merah', namaSatuan: 'Biji', harga: 900, kategori: 'Material Alam' },
+  { id: 'mb-11', namaBarang: 'Batu Bata', namaSatuan: 'Biji', harga: 2900, kategori: 'Material Alam' },
+  { id: 'mb-12', namaBarang: 'Batako', namaSatuan: 'Biji', harga: 2900, kategori: 'Material Alam' },
+  { id: 'mb-13', namaBarang: 'Paving', namaSatuan: 'Buah', harga: 2000, kategori: 'Material Alam' },
+  { id: 'mb-14', namaBarang: 'Angin-Angin', namaSatuan: 'Buah', harga: 40000, kategori: 'Material Alam' },
+
+  // Semen & Perekat
+  { id: 'mb-15', namaBarang: 'Semen', namaSatuan: 'Sak', harga: 87000, kategori: 'Semen & Perekat' },
+  { id: 'mb-16', namaBarang: 'A Plus', namaSatuan: 'Sak', harga: 90000, kategori: 'Semen & Perekat' },
+  { id: 'mb-17', namaBarang: 'Kapur Mil', namaSatuan: 'Sak', harga: 50000, kategori: 'Semen & Perekat' },
+  { id: 'mb-18', namaBarang: 'Semen Tonasa 50kg', namaSatuan: 'Sak', harga: 78000, kategori: 'Semen & Perekat' },
+  { id: 'mb-19', namaBarang: 'Semen Tiga Roda 50kg', namaSatuan: 'Sak', harga: 80000, kategori: 'Semen & Perekat' },
+  { id: 'mb-20', namaBarang: 'Semen Putih', namaSatuan: 'Sak', harga: 120000, kategori: 'Semen & Perekat' },
+  { id: 'mb-21', namaBarang: 'Lem Fox', namaSatuan: 'Buah', harga: 20000, kategori: 'Semen & Perekat' },
+  { id: 'mb-22', namaBarang: 'Lem Fox Bungkus', namaSatuan: 'Bungkus', harga: 35000, kategori: 'Semen & Perekat' },
+  { id: 'mb-23', namaBarang: 'Lem Fox Besar', namaSatuan: 'Bungkus', harga: 60000, kategori: 'Semen & Perekat' },
+  { id: 'mb-24', namaBarang: 'Lem Lilin', namaSatuan: 'Buah', harga: 2000, kategori: 'Semen & Perekat' },
+
+  // Besi & Kawat
+  { id: 'mb-25', namaBarang: 'Besi 6', namaSatuan: 'Batang', harga: 45000, kategori: 'Besi & Kawat' },
+  { id: 'mb-26', namaBarang: 'Besi 8', namaSatuan: 'Batang', harga: 65000, kategori: 'Besi & Kawat' },
+  { id: 'mb-27', namaBarang: 'Besi 10', namaSatuan: 'Batang', harga: 95000, kategori: 'Besi & Kawat' },
+  { id: 'mb-28', namaBarang: 'Besi 12', namaSatuan: 'Batang', harga: 125000, kategori: 'Besi & Kawat' },
+  { id: 'mb-29', namaBarang: 'Bendrat', namaSatuan: 'Kg', harga: 25000, kategori: 'Besi & Kawat' },
+  { id: 'mb-30', namaBarang: 'Paku Campur', namaSatuan: 'Kg', harga: 30000, kategori: 'Besi & Kawat' },
+  { id: 'mb-31', namaBarang: 'Paku Tembok', namaSatuan: 'Kg', harga: 30000, kategori: 'Besi & Kawat' },
+  { id: 'mb-32', namaBarang: 'Baut Baja Ringan', namaSatuan: 'Dus', harga: 200000, kategori: 'Besi & Kawat' },
+  { id: 'mb-33', namaBarang: 'Baut Kalsibor', namaSatuan: 'Dus', harga: 45000, kategori: 'Besi & Kawat' },
+  { id: 'mb-34', namaBarang: 'Paku Seng / Payung', namaSatuan: 'Kg', harga: 30000, kategori: 'Besi & Kawat' },
+
+  // Kayu & Atap
+  { id: 'mb-35', namaBarang: 'Lata 5x5', namaSatuan: 'Kbk', harga: 4000000, kategori: 'Kayu & Atap' },
+  { id: 'mb-36', namaBarang: 'Lata 5x7', namaSatuan: 'Kbk', harga: 3500000, kategori: 'Kayu & Atap' },
+  { id: 'mb-37', namaBarang: 'Lata 6x16', namaSatuan: 'Kbk', harga: 3500000, kategori: 'Kayu & Atap' },
+  { id: 'mb-38', namaBarang: 'Kayu 5x10', namaSatuan: 'Kbk', harga: 4000000, kategori: 'Kayu & Atap' },
+  { id: 'mb-39', namaBarang: 'Papan Cor', namaSatuan: 'Kbk', harga: 3000000, kategori: 'Kayu & Atap' },
+  { id: 'mb-40', namaBarang: 'Papan 3 Inci', namaSatuan: 'Kbk', harga: 3000000, kategori: 'Kayu & Atap' },
+  { id: 'mb-41', namaBarang: 'Profil', namaSatuan: 'Buah', harga: 25000, kategori: 'Kayu & Atap' },
+  { id: 'mb-42', namaBarang: 'Kanal Kaso', namaSatuan: 'Batang', harga: 125000, kategori: 'Kayu & Atap' },
+  { id: 'mb-43', namaBarang: 'Ring Kaso', namaSatuan: 'Batang', harga: 65000, kategori: 'Kayu & Atap' },
+  { id: 'mb-44', namaBarang: 'Kalsibor', namaSatuan: 'Lembar', harga: 75000, kategori: 'Kayu & Atap' },
+  { id: 'mb-45', namaBarang: 'Lesplank', namaSatuan: 'Lembar', harga: 140000, kategori: 'Kayu & Atap' },
+  { id: 'mb-46', namaBarang: 'Seng Spandek Bangunan A', namaSatuan: 'Lembar', harga: 345750, kategori: 'Kayu & Atap' },
+  { id: 'mb-47', namaBarang: 'Seng Spandek Bangunan B', namaSatuan: 'Lembar', harga: 357500, kategori: 'Kayu & Atap' },
+  { id: 'mb-48', namaBarang: 'Karet Paku Seng', namaSatuan: 'Buah', harga: 3000, kategori: 'Kayu & Atap' },
+  { id: 'mb-49', namaBarang: 'Daun Pintu Kelas', namaSatuan: 'Buah', harga: 2000000, kategori: 'Kayu & Atap' },
+  { id: 'mb-50', namaBarang: 'Daun Pintu', namaSatuan: 'Buah', harga: 1000000, kategori: 'Kayu & Atap' },
+  { id: 'mb-51', namaBarang: 'Daun Jendela + Kaca', namaSatuan: 'Buah', harga: 200000, kategori: 'Kayu & Atap' },
+  { id: 'mb-52', namaBarang: 'Kaca Mati', namaSatuan: 'Buah', harga: 125000, kategori: 'Kayu & Atap' },
+  { id: 'mb-53', namaBarang: 'Pelunasan Pembelian Kusen Jendela + Pintu', namaSatuan: 'Paket', harga: 5550000, kategori: 'Kayu & Atap' },
+  { id: 'mb-54', namaBarang: 'Tripleks 9mm', namaSatuan: 'Lembar', harga: 135000, kategori: 'Kayu & Atap' },
+  { id: 'mb-55', namaBarang: 'Tripleks 4mm (Plafon)', namaSatuan: 'Lembar', harga: 75000, kategori: 'Kayu & Atap' },
+  { id: 'mb-56', namaBarang: 'Seng Gelombang 0.25mm', namaSatuan: 'Lembar', harga: 68000, kategori: 'Kayu & Atap' },
+
+  // Cat & Finishing
+  { id: 'mb-57', namaBarang: 'Cat Altex', namaSatuan: 'Buah', harga: 100000, kategori: 'Cat & Finishing' },
+  { id: 'mb-58', namaBarang: 'Cat Kayu Avian', namaSatuan: 'Kaleng', harga: 100000, kategori: 'Cat & Finishing' },
+  { id: 'mb-59', namaBarang: 'Cat Kayu', namaSatuan: 'Kaleng', harga: 170000, kategori: 'Cat & Finishing' },
+  { id: 'mb-60', namaBarang: 'Cat Avitex 5 Kg', namaSatuan: 'Kaleng', harga: 185000, kategori: 'Cat & Finishing' },
+  { id: 'mb-61', namaBarang: 'Cat Avitex 25 Kg', namaSatuan: 'Buah', harga: 865000, kategori: 'Cat & Finishing' },
+  { id: 'mb-62', namaBarang: 'Teer 10 Kg', namaSatuan: 'Kg', harga: 500000, kategori: 'Cat & Finishing' },
+  { id: 'mb-63', namaBarang: 'Gemu', namaSatuan: 'Kg', harga: 70000, kategori: 'Cat & Finishing' },
+  { id: 'mb-64', namaBarang: 'Kertas Amplas', namaSatuan: 'Meter', harga: 10000, kategori: 'Cat & Finishing' },
+  { id: 'mb-65', namaBarang: 'Solasi Gibsun', namaSatuan: 'Buah', harga: 10000, kategori: 'Cat & Finishing' },
+  { id: 'mb-66', namaBarang: 'Lakban Kasa', namaSatuan: 'Buah', harga: 15000, kategori: 'Cat & Finishing' },
+  { id: 'mb-67', namaBarang: 'Kuas Rol', namaSatuan: 'Buah', harga: 20000, kategori: 'Cat & Finishing' },
+  { id: 'mb-68', namaBarang: 'Kuas', namaSatuan: 'Buah', harga: 20000, kategori: 'Cat & Finishing' },
+  { id: 'mb-69', namaBarang: 'Thinner', namaSatuan: 'Kaleng', harga: 35000, kategori: 'Cat & Finishing' },
+
+  // Keramik & Pipa
+  { id: 'mb-70', namaBarang: 'Tegel 40x40', namaSatuan: 'Dus', harga: 82000, kategori: 'Keramik & Pipa' },
+  { id: 'mb-71', namaBarang: 'Tegel 20x40', namaSatuan: 'Dus', harga: 40000, kategori: 'Keramik & Pipa' },
+  { id: 'mb-72', namaBarang: 'Tegel 25x25', namaSatuan: 'Dus', harga: 40000, kategori: 'Keramik & Pipa' },
+  { id: 'mb-73', namaBarang: 'Pipa 4 Inc', namaSatuan: 'Batang', harga: 125000, kategori: 'Keramik & Pipa' },
+  { id: 'mb-74', namaBarang: 'Pipa 1,5 Inci', namaSatuan: 'Batang', harga: 55000, kategori: 'Keramik & Pipa' },
+  { id: 'mb-75', namaBarang: 'Pipa 5/8', namaSatuan: 'Batang', harga: 13000, kategori: 'Keramik & Pipa' },
+  { id: 'mb-76', namaBarang: 'Pipa Besi', namaSatuan: 'Buah', harga: 750000, kategori: 'Keramik & Pipa' },
+  { id: 'mb-77', namaBarang: 'Pipa Plastik', namaSatuan: 'Buah', harga: 150000, kategori: 'Keramik & Pipa' },
+  { id: 'mb-78', namaBarang: 'Lem Pipa', namaSatuan: 'Buah', harga: 24375, kategori: 'Keramik & Pipa' },
+  { id: 'mb-79', namaBarang: 'T', namaSatuan: 'Buah', harga: 15000, kategori: 'Keramik & Pipa' },
+  { id: 'mb-80', namaBarang: 'T 4 Inc', namaSatuan: 'Buah', harga: 40000, kategori: 'Keramik & Pipa' },
+  { id: 'mb-81', namaBarang: 'L 1,5 Inci', namaSatuan: 'Buah', harga: 10000, kategori: 'Keramik & Pipa' },
+  { id: 'mb-82', namaBarang: 'L', namaSatuan: 'Buah', harga: 20000, kategori: 'Keramik & Pipa' },
+  { id: 'mb-83', namaBarang: 'Sambungan Pipa', namaSatuan: 'Buah', harga: 5000, kategori: 'Keramik & Pipa' },
+  { id: 'mb-84', namaBarang: 'Kran', namaSatuan: 'Buah', harga: 36250, kategori: 'Keramik & Pipa' },
+  { id: 'mb-85', namaBarang: 'Kloset Jongkok', namaSatuan: 'Buah', harga: 300000, kategori: 'Keramik & Pipa' },
+  { id: 'mb-86', namaBarang: 'Kloset Duduk', namaSatuan: 'Buah', harga: 1000000, kategori: 'Keramik & Pipa' },
+  { id: 'mb-87', namaBarang: 'Pintu Wc Kecil', namaSatuan: 'Buah', harga: 1500000, kategori: 'Keramik & Pipa' },
+  { id: 'mb-88', namaBarang: 'Pintu Wc Besar', namaSatuan: 'Buah', harga: 1750000, kategori: 'Keramik & Pipa' },
+  { id: 'mb-89', namaBarang: 'Wastafel Kelas', namaSatuan: 'Buah', harga: 350000, kategori: 'Keramik & Pipa' },
+  { id: 'mb-90', namaBarang: 'Wastafel Wc', namaSatuan: 'Buah', harga: 350000, kategori: 'Keramik & Pipa' },
+  { id: 'mb-91', namaBarang: 'Tandon', namaSatuan: 'Buah', harga: 1400000, kategori: 'Keramik & Pipa' },
+  { id: 'mb-92', namaBarang: 'Dap Air', namaSatuan: 'Buah', harga: 1500000, kategori: 'Keramik & Pipa' },
+
+  // Listrik & Kunci
+  { id: 'mb-93', namaBarang: 'Kabel', namaSatuan: 'Roll', harga: 275000, kategori: 'Listrik & Kunci' },
+  { id: 'mb-94', namaBarang: 'Kabel DYM 2,5', namaSatuan: 'Roll', harga: 2500000, kategori: 'Listrik & Kunci' },
+  { id: 'mb-95', namaBarang: 'Kabel DYM 1,5', namaSatuan: 'Roll', harga: 400000, kategori: 'Listrik & Kunci' },
+  { id: 'mb-96', namaBarang: 'Kabel Putih Hitam', namaSatuan: 'Roll', harga: 275000, kategori: 'Listrik & Kunci' },
+  { id: 'mb-97', namaBarang: 'Stop Kontak', namaSatuan: 'Buah', harga: 12000, kategori: 'Listrik & Kunci' },
+  { id: 'mb-98', namaBarang: 'Saklar Tunggal', namaSatuan: 'Buah', harga: 12000, kategori: 'Listrik & Kunci' },
+  { id: 'mb-99', namaBarang: 'Saklar Seri', namaSatuan: 'Buah', harga: 15000, kategori: 'Listrik & Kunci' },
+  { id: 'mb-100', namaBarang: 'Saklar Tembok', namaSatuan: 'Buah', harga: 12000, kategori: 'Listrik & Kunci' },
+  { id: 'mb-101', namaBarang: 'Piting Plapon', namaSatuan: 'Buah', harga: 12000, kategori: 'Listrik & Kunci' },
+  { id: 'mb-102', namaBarang: 'Lampu', namaSatuan: 'Buah', harga: 45000, kategori: 'Listrik & Kunci' },
+  { id: 'mb-103', namaBarang: 'Solasi', namaSatuan: 'Buah', harga: 15000, kategori: 'Listrik & Kunci' },
+  { id: 'mb-104', namaBarang: 'Engsel', namaSatuan: 'Buah', harga: 20000, kategori: 'Listrik & Kunci' },
+  { id: 'mb-105', namaBarang: 'Grendel', namaSatuan: 'Buah', harga: 5000, kategori: 'Listrik & Kunci' },
+  { id: 'mb-106', namaBarang: 'Penongkat', namaSatuan: 'Buah', harga: 5000, kategori: 'Listrik & Kunci' },
+  { id: 'mb-107', namaBarang: 'Gagang Kunci', namaSatuan: 'Buah', harga: 150000, kategori: 'Listrik & Kunci' },
+  { id: 'mb-108', namaBarang: 'Tarik-Tarik Jendela', namaSatuan: 'Buah', harga: 9999, kategori: 'Listrik & Kunci' },
+
+  // Alat Kerja
+  { id: 'mb-109', namaBarang: 'Tali Pondasi', namaSatuan: 'Roll', harga: 5000, kategori: 'Alat Kerja' },
+  { id: 'mb-110', namaBarang: 'Ember Cor', namaSatuan: 'Buah', harga: 10000, kategori: 'Alat Kerja' },
+  { id: 'mb-111', namaBarang: 'Ayakan Pasir', namaSatuan: 'Buah', harga: 35000, kategori: 'Alat Kerja' },
+  { id: 'mb-112', namaBarang: 'Artco', namaSatuan: 'Buah', harga: 750000, kategori: 'Alat Kerja' },
+  { id: 'mb-113', namaBarang: 'Selang Air', namaSatuan: 'Roll', harga: 180000, kategori: 'Alat Kerja' },
+  { id: 'mb-114', namaBarang: 'Benang', namaSatuan: 'Kg', harga: 50000, kategori: 'Alat Kerja' },
+  { id: 'mb-115', namaBarang: 'Mata Gurinda Potong', namaSatuan: 'Buah', harga: 8000, kategori: 'Alat Kerja' },
+  { id: 'mb-116', namaBarang: 'Mata Gurinda Amplas', namaSatuan: 'Buah', harga: 2000, kategori: 'Alat Kerja' },
+  { id: 'mb-117', namaBarang: 'Dudukan Amplas Gurinda', namaSatuan: 'Buah', harga: 10000, kategori: 'Alat Kerja' },
+  { id: 'mb-118', namaBarang: 'Adaptor Mata Bor', namaSatuan: 'Buah', harga: 8000, kategori: 'Alat Kerja' },
+  { id: 'mb-119', namaBarang: 'Drum Air', namaSatuan: 'Buah', harga: 200000, kategori: 'Alat Kerja' },
+  { id: 'mb-120', namaBarang: 'APD Keselamatan Kerja', namaSatuan: 'Paket', harga: 4440000, kategori: 'Alat Kerja' },
+  { id: 'mb-121', namaBarang: 'Sekop / Cangkul', namaSatuan: 'Buah', harga: 85000, kategori: 'Alat Kerja' },
+
+  // Konsumsi & ATK & Lainnya
+  { id: 'mb-122', namaBarang: 'Nasi Dos', namaSatuan: 'Dus', harga: 35000, kategori: 'Konsumsi & ATK' },
+  { id: 'mb-123', namaBarang: 'Kertas', namaSatuan: 'Rim', harga: 75000, kategori: 'Konsumsi & ATK' },
+  { id: 'mb-124', namaBarang: 'Tinta Prin', namaSatuan: 'Botol', harga: 135000, kategori: 'Konsumsi & ATK' },
+  { id: 'mb-125', namaBarang: 'Album', namaSatuan: 'Buah', harga: 25000, kategori: 'Konsumsi & ATK' },
+  { id: 'mb-126', namaBarang: 'Polpen', namaSatuan: 'Dus', harga: 40000, kategori: 'Konsumsi & ATK' },
+  { id: 'mb-127', namaBarang: 'Kaca Blok', namaSatuan: 'Dus', harga: 190000, kategori: 'Lainnya' },
+];
+
+export interface CatalogMaterialOption {
+  key: string;
+  namaBarang: string;
+  namaSatuan: string;
+  hargaSatuan: number;
+  kategori?: string;
+  source: 'katalog' | 'daftar_bahan' | 'riwayat';
+}
+
+/**
+ * Menggabungkan Katalog Master Daftar Barang, Daftar Bahan Manual, dan Riwayat Nota Belanja
+ * dengan prioritas: Master Katalog > Daftar Bahan Manual > Riwayat Transaksi.
+ */
+export function buildMergedMaterialCatalog(
+  masterBahanList: MasterBahanItem[] = [],
+  customBahanList: CustomBahanItem[] = [],
+  transactions: Transaction[] = [],
+  excludeTxId?: string
+): {
+  items: CatalogMaterialOption[];
+  mapByNameKey: Map<string, CatalogMaterialOption>;
+  uniqueUnits: string[];
+} {
+  const mapByNameKey = new Map<string, CatalogMaterialOption>();
+  const unitSet = new Set<string>(STANDARD_SATUAN_LIST);
+
+  // 1. Lowest priority: Riwayat Transaksi (latest wins)
+  transactions.forEach((tx) => {
+    if (excludeTxId && tx.id === excludeTxId) return;
+    if (tx.jenis !== 'PENGELUARAN' || tx.metode === 'TARIK_TUNAI') return;
+
+    if (tx.subItems && tx.subItems.length > 0) {
+      tx.subItems.forEach((sub) => {
+        const cleanNama = (sub.nama || '').trim();
+        if (!cleanNama) return;
+        const unit = sub.satuan?.trim() ? normalizeUnit(sub.satuan.trim()) : 'Unit';
+        const price = Number(sub.hargaSatuan) || 0;
+        unitSet.add(unit);
+        const key = normalizeMaterialKey(cleanNama);
+        if (!key) return;
+        mapByNameKey.set(key, {
+          key,
+          namaBarang: cleanNama,
+          namaSatuan: unit,
+          hargaSatuan: price,
+          source: 'riwayat',
+        });
+      });
+    } else if (!isNonMaterialTransactionUraian(tx.uraian) && tx.pengeluaran > 0) {
+      const info = extractSingleTxMaterialInfo(tx);
+      const cleanNama = (info.namaBarang || '').trim();
+      if (!cleanNama) return;
+      const unit = info.namaSatuan?.trim() ? normalizeUnit(info.namaSatuan.trim()) : 'Paket';
+      unitSet.add(unit);
+      const key = normalizeMaterialKey(cleanNama);
+      if (!key) return;
+      mapByNameKey.set(key, {
+        key,
+        namaBarang: cleanNama,
+        namaSatuan: unit,
+        hargaSatuan: Number(info.harga) || 0,
+        source: 'riwayat',
+      });
+    }
+  });
+
+  // 2. Medium priority: Custom Bahan di Daftar Bahan
+  customBahanList.forEach((cb) => {
+    const cleanNama = (cb.namaBarang || '').trim();
+    if (!cleanNama) return;
+    const unit = cb.namaSatuan?.trim() ? normalizeUnit(cb.namaSatuan.trim()) : 'Unit';
+    unitSet.add(unit);
+    const key = normalizeMaterialKey(cleanNama);
+    if (!key) return;
+    mapByNameKey.set(key, {
+      key,
+      namaBarang: cleanNama,
+      namaSatuan: unit,
+      hargaSatuan: Number(cb.harga) || 0,
+      source: 'daftar_bahan',
+    });
+  });
+
+  // 3. Highest priority: Master Katalog Daftar Barang
+  masterBahanList.forEach((mb) => {
+    const cleanNama = (mb.namaBarang || '').trim();
+    if (!cleanNama) return;
+    const unit = mb.namaSatuan?.trim() ? normalizeUnit(mb.namaSatuan.trim()) : 'Unit';
+    unitSet.add(unit);
+    const key = normalizeMaterialKey(cleanNama);
+    if (!key) return;
+    mapByNameKey.set(key, {
+      key,
+      namaBarang: cleanNama,
+      namaSatuan: unit,
+      hargaSatuan: Number(mb.harga) || 0,
+      kategori: mb.kategori,
+      source: 'katalog',
+    });
+  });
+
+  // Also register direct lowercase raw name lookups if normalized differs slightly
+  const items = Array.from(mapByNameKey.values()).sort((a, b) => {
+    if (a.source !== b.source) {
+      const rank = { katalog: 0, daftar_bahan: 1, riwayat: 2 };
+      return rank[a.source] - rank[b.source];
+    }
+    return a.namaBarang.localeCompare(b.namaBarang, 'id-ID');
+  });
+
+  return {
+    items,
+    mapByNameKey,
+    uniqueUnits: Array.from(unitSet),
+  };
+}
+

@@ -42,7 +42,9 @@ export default function App() {
           {activeTab === 'bk-bank' && <BkBankView />}
           {activeTab === 'bku-pajak' && <BkuPajakView />}
           {activeTab === 'kwitansi' && <CetakKwitansiView />}
-          {activeTab === 'daftar-barang' && <DaftarBarangView />}
+          {(activeTab === 'daftar-barang' || activeTab === 'daftar-tukang') && (
+            <DaftarBarangView />
+          )}
         </main>
 
         {/* Bottom Footer in Purple & Yellow Style (Hidden during Print) */}

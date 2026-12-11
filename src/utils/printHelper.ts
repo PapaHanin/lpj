@@ -19,6 +19,8 @@ export function triggerPrint(docTitle?: string, showModalFallbackOnError: boolea
       ? 'Buku Kas Bank (BK Bank)'
       : store.activeTab === 'kwitansi'
       ? 'Kwitansi Pengeluaran'
+      : store.activeTab === 'daftar-tukang'
+      ? 'Absen Harian Tukang'
       : store.activeTab === 'daftar-barang'
       ? store.activeSubTabDaftarBarang === 'bahan'
         ? 'Daftar Bahan Material Belanja'

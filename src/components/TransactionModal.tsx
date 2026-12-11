@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   X,
   Plus,
@@ -42,6 +42,12 @@ import {
   syncDppAmountInUraian,
 } from '../utils/dinasTemplateUtils';
 import { isPasirOrBatuItem } from '../utils/pajakUtils';
+import {
+  buildMergedMaterialCatalog,
+  CatalogMaterialOption,
+  normalizeMaterialKey,
+  STANDARD_SATUAN_LIST,
+} from '../utils/bahanTukangUtils';
 
 export const TransactionModal: React.FC = () => {
   const {
@@ -55,6 +61,9 @@ export const TransactionModal: React.FC = () => {
     transactions,
     pajakRows,
     profile,
+    masterBahanList,
+    customBahanList,
+    upsertMasterBahanFromSubItems,
     showToast,
   } = useLpjStore();
 
@@ -89,6 +98,10 @@ export const TransactionModal: React.FC = () => {
   const [manualAutoTaxMode, setManualAutoTaxMode] = useState<'BRUTO' | 'DPP'>('BRUTO');
   const [manualAutoTaxStatus, setManualAutoTaxStatus] = useState<'BELUM' | 'SUDAH'>('BELUM');
   const [manualPph4Rate, setManualPph4Rate] = useState<3.5 | 4>(3.5);
+  const [saveNewSubItemsToMaster, setSaveNewSubItemsToMaster] = useState<boolean>(true);
+  const [openSubItemDropdownIdx, setOpenSubItemDropdownIdx] = useState<number | null>(null);
+  const [highlightedCatalogIdx, setHighlightedCatalogIdx] = useState<number>(0);
+  const volumeInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
   // Recommend Kwitansi number based on transaction date
   const handleRecommendKwFromDate = () => {
@@ -134,6 +147,29 @@ export const TransactionModal: React.FC = () => {
     () => extractTransactionHistory(transactions, transactionToEdit?.id),
     [transactions, transactionToEdit?.id]
   );
+
+  // Gabungan Katalog Master Daftar Barang + custom + riwayat nota
+  const mergedCatalog = useMemo(
+    () =>
+      buildMergedMaterialCatalog(
+        masterBahanList,
+        customBahanList,
+        transactions,
+        transactionToEdit?.id
+      ),
+    [masterBahanList, customBahanList, transactions, transactionToEdit?.id]
+  );
+
+  const combinedUnits = useMemo(() => {
+    const unitMap = new Map<string, string>();
+    [...mergedCatalog.uniqueUnits, ...STANDARD_SATUAN_LIST].forEach((u) => {
+      const trimmed = u.trim();
+      if (!trimmed) return;
+      const key = trimmed.toLowerCase();
+      if (!unitMap.has(key)) unitMap.set(key, trimmed);
+    });
+    return Array.from(unitMap.values());
+  }, [mergedCatalog.uniqueUnits]);
 
   // Suggest next Kwitansi number (KW-001, KW-002, etc.) matching running kwitansi
   const getNextKwSuggestion = () => {
@@ -229,6 +265,9 @@ export const TransactionModal: React.FC = () => {
       setUserTouchedJenisBiaya(true);
       setUserTouchedNomorBukti(true);
       setManualAutoTaxEnabled(false);
+      setOpenSubItemDropdownIdx(null);
+      setHighlightedCatalogIdx(0);
+      setSaveNewSubItemsToMaster(true);
     } else {
       // Default new transaction: tanggal otomatis mengikuti tanggal bulan berjalan, nomor bukti KW-xxx berjalan
       const { slashDate, isoDate: defaultIso } = getDefaultDateForRunningMonth();
@@ -274,13 +313,16 @@ export const TransactionModal: React.FC = () => {
 
       const wantsSub = Boolean(modalPreset?.withSubItems);
       setHasSubItems(wantsSub);
+      setOpenSubItemDropdownIdx(null);
+      setHighlightedCatalogIdx(0);
+      setSaveNewSubItemsToMaster(true);
       if (wantsSub) {
         setSubItems([
           {
             id: `sub-${Date.now()}-1`,
             nama: '',
             volume: 1,
-            satuan: 'Ret',
+            satuan: '',
             hargaSatuan: 0,
             subtotal: 0,
           },
@@ -441,41 +483,91 @@ export const TransactionModal: React.FC = () => {
       id: `sub-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`,
       nama: '',
       volume: 1,
-      satuan: 'Ret',
+      satuan: '',
       hargaSatuan: 0,
       subtotal: 0,
     };
+    const nextIdx = subItems.length;
     setSubItems([...subItems, newItem]);
     setHasSubItems(true);
+    setOpenSubItemDropdownIdx(nextIdx);
+    setHighlightedCatalogIdx(0);
   };
 
-  // Handle item name change with automatic autofill for Satuan and Harga from history
+  // Pilih item dari dropdown Katalog Daftar Barang / Riwayat -> isi Satuan & Harga lalu fokus ke Volume
+  const handleSelectCatalogOption = (index: number, option: CatalogMaterialOption) => {
+    const updated = [...subItems];
+    const target = updated[index];
+    if (!target) return;
+
+    const vol =
+      typeof target.volume === 'number'
+        ? target.volume
+        : parseFloat(String(target.volume)) || 0;
+
+    updated[index] = {
+      ...target,
+      nama: option.namaBarang,
+      satuan: option.namaSatuan,
+      hargaSatuan: option.hargaSatuan,
+      subtotal: vol * option.hargaSatuan,
+    };
+    setSubItems(updated);
+    setOpenSubItemDropdownIdx(null);
+    setHighlightedCatalogIdx(0);
+
+    requestAnimationFrame(() => {
+      const volEl = volumeInputRefs.current[target.id];
+      if (volEl) {
+        volEl.focus();
+        volEl.select();
+      }
+    });
+  };
+
+  const getFilteredCatalogOptions = (query: string): CatalogMaterialOption[] => {
+    const trimmed = query.trim().toLowerCase();
+    if (!trimmed) {
+      return mergedCatalog.items.slice(0, 14);
+    }
+    const tokens = trimmed.split(/\s+/).filter(Boolean);
+    const matched = mergedCatalog.items.filter((opt) => {
+      const haystack = `${opt.namaBarang} ${opt.kategori || ''} ${opt.namaSatuan}`.toLowerCase();
+      return tokens.every((tok) => haystack.includes(tok));
+    });
+    return matched
+      .sort((a, b) => {
+        const aStarts = a.namaBarang.toLowerCase().startsWith(trimmed) ? 0 : 1;
+        const bStarts = b.namaBarang.toLowerCase().startsWith(trimmed) ? 0 : 1;
+        if (aStarts !== bStarts) return aStarts - bStarts;
+        return a.namaBarang.localeCompare(b.namaBarang, 'id-ID');
+      })
+      .slice(0, 14);
+  };
+
+  // Handle item name change with automatic autofill for Satuan and Harga from Catalog/History
   const handleSubItemNameChange = (index: number, newNama: string) => {
     const updated = [...subItems];
     const current = { ...updated[index], nama: newNama };
 
-    const trimmed = newNama.trim().toLowerCase();
-    if (trimmed) {
-      const histItem = history.itemsMap.get(trimmed);
-      if (histItem) {
-        // Automatically populate satuan if currently empty or default
-        if (!current.satuan || current.satuan === 'Ret' || current.satuan === '') {
-          current.satuan = histItem.satuan || current.satuan;
-        }
-        // Automatically populate hargaSatuan if currently 0 or unset
-        if (!current.hargaSatuan || current.hargaSatuan === 0) {
-          current.hargaSatuan = histItem.hargaSatuan;
-        }
+    const key = normalizeMaterialKey(newNama);
+    if (key) {
+      const catalogItem = mergedCatalog.mapByNameKey.get(key);
+      if (catalogItem) {
+        current.satuan = catalogItem.namaSatuan;
+        current.hargaSatuan = catalogItem.hargaSatuan;
         const vol =
           typeof current.volume === 'number'
             ? current.volume
             : parseFloat(String(current.volume)) || 0;
-        current.subtotal = vol * (current.hargaSatuan || 0);
+        current.subtotal = vol * catalogItem.hargaSatuan;
       }
     }
 
     updated[index] = current;
     setSubItems(updated);
+    setOpenSubItemDropdownIdx(index);
+    setHighlightedCatalogIdx(0);
   };
 
   const handleUpdateSubItem = (
@@ -788,6 +880,16 @@ export const TransactionModal: React.FC = () => {
       });
     } else {
       addTransaction(payload, { shiftSubsequentBku });
+    }
+
+    if (
+      hasSubItems &&
+      saveNewSubItemsToMaster &&
+      subItems.length > 0 &&
+      resolvedJenis === 'PENGELUARAN' &&
+      !isSp2dOrPenarikan
+    ) {
+      upsertMasterBahanFromSubItems(subItems);
     }
   };
 
@@ -1650,7 +1752,11 @@ export const TransactionModal: React.FC = () => {
                   className="text-[11px] font-bold text-purple-800 hover:text-purple-950 bg-purple-100 hover:bg-amber-200 px-2.5 py-1 rounded-lg border border-purple-200 cursor-pointer flex items-center gap-1"
                 >
                   <Calculator className="w-3 h-3" />
-                  <span>{hasSubItems ? 'Kembali ke Nominal Langsung' : '+ Tambah Rincian Barang'}</span>
+                  <span>
+                    {hasSubItems
+                      ? 'Kembali ke Nominal Langsung'
+                      : '+ Rincian Barang (Auto Satuan & Harga)'}
+                  </span>
                 </button>
               )}
             </div>
@@ -1662,10 +1768,10 @@ export const TransactionModal: React.FC = () => {
                   <div>
                     <span className="text-xs font-black text-purple-950 flex items-center gap-1.5 uppercase tracking-wide">
                       <Calculator className="w-4 h-4 text-amber-500" />
-                      Rincian Barang Belanja (Khusus Kas Tunai)
+                      Rincian Barang Belanja (Auto Satuan & Harga)
                     </span>
                     <p className="text-[11px] text-slate-600 font-medium mt-0.5">
-                      Input item barang belanja. Nama barang yang pernah dibeli otomatis memunculkan satuan & harga riwayat.
+                      Ketik nama barang dari Katalog Daftar Barang — <strong>Satuan & Harga Satuan langsung terisi otomatis</strong>, Anda sisa mengisi <strong>Volume</strong>-nya saja.
                     </p>
                   </div>
                   <button
@@ -1678,11 +1784,11 @@ export const TransactionModal: React.FC = () => {
                   </button>
                 </div>
 
-                {history.uniqueItemNames.length > 0 && (
+                {mergedCatalog.items.length > 0 && (
                   <div className="flex items-center gap-1.5 text-[11px] text-emerald-900 bg-emerald-50 px-3 py-1.5 rounded-xl border border-emerald-300 font-medium">
                     <Sparkles className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                     <span>
-                      {history.uniqueItemNames.length} jenis barang/upah dari riwayat siap pakai. Pilih nama barang untuk mengisi satuan dan harga otomatis.
+                      <strong>{mergedCatalog.items.length} barang/jasa siap pakai</strong> dari Katalog Daftar Barang & Riwayat. Pilih nama barang untuk isi satuan & harga otomatis.
                     </span>
                   </div>
                 )}
@@ -1700,38 +1806,162 @@ export const TransactionModal: React.FC = () => {
 
                     {/* Sub-item rows */}
                     {subItems.map((item, idx) => {
-                      const matchedHistItem = history.itemsMap.get(item.nama.trim().toLowerCase());
+                      const matchedCatalogItem = mergedCatalog.mapByNameKey.get(
+                        normalizeMaterialKey(item.nama)
+                      );
+                      const filteredOpts =
+                        openSubItemDropdownIdx === idx
+                          ? getFilteredCatalogOptions(item.nama)
+                          : [];
+
                       return (
                         <div
                           key={item.id}
-                          className="grid grid-cols-12 gap-2 items-start bg-white p-2 rounded-xl border border-purple-200 shadow-xs"
+                          className="grid grid-cols-12 gap-2 items-start bg-white p-2 rounded-xl border border-purple-200 shadow-xs relative"
                         >
-                          <div className="col-span-5 sm:col-span-5">
+                          <div className="col-span-5 sm:col-span-5 relative">
                             <input
                               type="text"
-                              list="historical-subitem-names-list"
+                              autoComplete="off"
                               value={item.nama}
+                              onFocus={() => {
+                                setOpenSubItemDropdownIdx(idx);
+                                setHighlightedCatalogIdx(0);
+                              }}
+                              onBlur={() => {
+                                setTimeout(() => {
+                                  setOpenSubItemDropdownIdx((prev) =>
+                                    prev === idx ? null : prev
+                                  );
+                                }, 150);
+                              }}
+                              onKeyDown={(e) => {
+                                if (openSubItemDropdownIdx !== idx || filteredOpts.length === 0) {
+                                  return;
+                                }
+                                if (e.key === 'ArrowDown') {
+                                  e.preventDefault();
+                                  setHighlightedCatalogIdx((prev) =>
+                                    prev + 1 < filteredOpts.length ? prev + 1 : 0
+                                  );
+                                } else if (e.key === 'ArrowUp') {
+                                  e.preventDefault();
+                                  setHighlightedCatalogIdx((prev) =>
+                                    prev - 1 >= 0 ? prev - 1 : filteredOpts.length - 1
+                                  );
+                                } else if (e.key === 'Enter') {
+                                  const selectedOpt =
+                                    filteredOpts[highlightedCatalogIdx] || filteredOpts[0];
+                                  if (selectedOpt) {
+                                    e.preventDefault();
+                                    handleSelectCatalogOption(idx, selectedOpt);
+                                  }
+                                } else if (e.key === 'Escape') {
+                                  setOpenSubItemDropdownIdx(null);
+                                }
+                              }}
                               onChange={(e) => handleUpdateSubItem(idx, 'nama', e.target.value)}
-                              placeholder="Contoh: Pasir Kasar / Kayu 5x5"
+                              placeholder="Ketik barang (mis: Semen, Pasir, Besi)..."
                               className="w-full text-xs font-bold text-slate-950 bg-white border border-purple-300 rounded-lg px-2.5 py-2 focus:border-amber-500 focus:ring-1 focus:ring-amber-400 placeholder:text-slate-400"
                               required
                             />
-                            {matchedHistItem && (
+
+                            {openSubItemDropdownIdx === idx && filteredOpts.length > 0 && (
+                              <div className="absolute left-0 top-full mt-1 z-40 w-[145%] sm:w-[165%] max-w-[430px] bg-white rounded-xl border-2 border-purple-400 shadow-2xl overflow-hidden">
+                                <div className="px-3 py-1.5 bg-[#220738] text-[10px] font-bold text-amber-300 flex items-center justify-between gap-2">
+                                  <span>Pilih Barang (Auto-isi Satuan & Harga)</span>
+                                  <span className="text-purple-200 font-medium">
+                                    ↑↓ / Enter
+                                  </span>
+                                </div>
+                                <div className="max-h-56 overflow-y-auto divide-y divide-slate-100">
+                                  {filteredOpts.map((opt, optIdx) => {
+                                    const isHighlighted = optIdx === highlightedCatalogIdx;
+                                    return (
+                                      <button
+                                        key={`${opt.source}-${opt.namaBarang}-${optIdx}`}
+                                        type="button"
+                                        onMouseDown={(e) => {
+                                          e.preventDefault();
+                                          handleSelectCatalogOption(idx, opt);
+                                        }}
+                                        onMouseEnter={() => setHighlightedCatalogIdx(optIdx)}
+                                        className={`w-full text-left px-3 py-2 flex items-center justify-between gap-2 transition cursor-pointer ${
+                                          isHighlighted
+                                            ? 'bg-amber-50 border-l-4 border-l-amber-500'
+                                            : 'hover:bg-purple-50/70'
+                                        }`}
+                                      >
+                                        <div className="min-w-0 flex-1">
+                                          <div className="text-xs font-bold text-slate-950 truncate">
+                                            {opt.namaBarang}
+                                          </div>
+                                          <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                                            <span
+                                              className={`text-[9px] font-black px-1.5 py-0.5 rounded ${
+                                                opt.source === 'katalog'
+                                                  ? 'bg-emerald-100 text-emerald-800'
+                                                  : opt.source === 'daftar_bahan'
+                                                  ? 'bg-sky-100 text-sky-800'
+                                                  : 'bg-purple-100 text-purple-800'
+                                              }`}
+                                            >
+                                              {opt.source === 'katalog'
+                                                ? 'Katalog'
+                                                : opt.source === 'daftar_bahan'
+                                                ? 'Daftar Bahan'
+                                                : 'Riwayat'}
+                                            </span>
+                                            {opt.kategori && (
+                                              <span className="text-[10px] text-slate-500 truncate">
+                                                {opt.kategori}
+                                              </span>
+                                            )}
+                                          </div>
+                                        </div>
+                                        <div className="text-right shrink-0">
+                                          <div className="text-xs font-mono font-black text-purple-950">
+                                            {formatRupiah(opt.hargaSatuan)}
+                                          </div>
+                                          <div className="text-[10px] font-bold text-slate-600">
+                                            per {opt.namaSatuan}
+                                          </div>
+                                        </div>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
+
+                            {matchedCatalogItem && (
                               <div className="flex items-center gap-1 text-[10px] text-emerald-700 font-bold mt-1 px-1">
                                 <Sparkles className="w-2.5 h-2.5 text-emerald-600 shrink-0" />
                                 <span className="truncate">
-                                  Riwayat: {matchedHistItem.satuan} • {formatRupiah(matchedHistItem.hargaSatuan)}
+                                  {matchedCatalogItem.source === 'katalog'
+                                    ? 'Katalog'
+                                    : matchedCatalogItem.source === 'daftar_bahan'
+                                    ? 'Daftar Bahan'
+                                    : 'Riwayat'}
+                                  : {matchedCatalogItem.namaSatuan} •{' '}
+                                  {formatRupiah(matchedCatalogItem.hargaSatuan)} — Sisa isi Volume
                                 </span>
                               </div>
                             )}
                           </div>
                           <div className="col-span-2">
                             <input
+                              ref={(el) => {
+                                volumeInputRefs.current[item.id] = el;
+                              }}
                               type="number"
                               step="any"
                               min="0"
                               value={item.volume}
-                              onChange={(e) => handleUpdateSubItem(idx, 'volume', parseFloat(e.target.value) || 0)}
+                              onFocus={(e) => e.target.select()}
+                              onChange={(e) =>
+                                handleUpdateSubItem(idx, 'volume', parseFloat(e.target.value) || 0)
+                              }
                               className="w-full text-xs font-black text-slate-950 bg-white border border-purple-300 rounded-lg px-2 py-2 text-center font-mono focus:border-amber-500 focus:ring-1 focus:ring-amber-400"
                               required
                             />
@@ -1742,7 +1972,7 @@ export const TransactionModal: React.FC = () => {
                               list="historical-subitem-units-list"
                               value={item.satuan}
                               onChange={(e) => handleUpdateSubItem(idx, 'satuan', e.target.value)}
-                              placeholder="Ret / Kbk / Zak / Ls"
+                              placeholder="Zak / Ret / Kg"
                               className="w-full text-xs font-bold text-slate-950 bg-white border border-purple-300 rounded-lg px-2 py-2 text-center focus:border-amber-500 focus:ring-1 focus:ring-amber-400 placeholder:text-slate-400"
                               required
                             />
@@ -1752,8 +1982,14 @@ export const TransactionModal: React.FC = () => {
                               type="number"
                               min="0"
                               value={item.hargaSatuan || ''}
-                              onChange={(e) => handleUpdateSubItem(idx, 'hargaSatuan', parseInt(e.target.value, 10) || 0)}
-                              placeholder="900000"
+                              onChange={(e) =>
+                                handleUpdateSubItem(
+                                  idx,
+                                  'hargaSatuan',
+                                  parseInt(e.target.value, 10) || 0
+                                )
+                              }
+                              placeholder="90000"
                               className="w-full text-xs font-black text-slate-950 bg-white border border-purple-300 rounded-lg px-2 py-2 text-right font-mono focus:border-amber-500 focus:ring-1 focus:ring-amber-400 placeholder:text-slate-400"
                               required
                             />
@@ -1776,6 +2012,18 @@ export const TransactionModal: React.FC = () => {
                         </div>
                       );
                     })}
+
+                    <label className="flex items-center gap-2 text-[11px] font-semibold text-purple-950 bg-purple-100/70 border border-purple-200 rounded-xl px-3 py-2 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={saveNewSubItemsToMaster}
+                        onChange={(e) => setSaveNewSubItemsToMaster(e.target.checked)}
+                        className="w-3.5 h-3.5 rounded border-purple-400 text-purple-900 focus:ring-amber-400 cursor-pointer"
+                      />
+                      <span>
+                        Simpan barang baru yang belum ada ke <strong>Katalog Daftar Barang</strong> (agar otomatis terisi saat input kwitansi berikutnya)
+                      </span>
+                    </label>
 
                     <div className="pt-2.5 border-t-2 border-purple-200 space-y-2">
                       {transactionToEdit &&
@@ -2247,17 +2495,9 @@ export const TransactionModal: React.FC = () => {
             </datalist>
           )}
 
-          {history.uniqueItemNames.length > 0 && (
-            <datalist id="historical-subitem-names-list">
-              {history.uniqueItemNames.map((item, idx) => (
-                <option key={`h-n-${idx}`} value={item} />
-              ))}
-            </datalist>
-          )}
-
-          {history.uniqueUnits.length > 0 && (
+          {combinedUnits.length > 0 && (
             <datalist id="historical-subitem-units-list">
-              {history.uniqueUnits.map((item, idx) => (
+              {combinedUnits.map((item, idx) => (
                 <option key={`h-s-${idx}`} value={item} />
               ))}
             </datalist>

@@ -15,6 +15,8 @@ import {
   BangunanProyek,
   PajakRowItem,
   DataSnapshot,
+  MasterBahanItem,
+  SubItem,
 } from '../types';
 import {
   INITIAL_PROFILE,
@@ -47,6 +49,11 @@ import {
   isExactMaterialMatch,
   isNonMaterialTransactionUraian,
   extractSingleTxMaterialInfo,
+  cleanMaterialName,
+  normalizeUnit,
+  normalizeMaterialKey,
+  INITIAL_MASTER_BAHAN_LIST,
+  extractDaftarBahan,
   getRoleRank,
   sortWorkersByRoleHierarchy,
 } from '../utils/bahanTukangUtils';
@@ -60,6 +67,7 @@ import {
 } from '../utils/pajakUtils';
 import {
   buildUpdatedLinkedPajakUraian,
+  formatSubItemsForDinasUraian,
   getNextDinasBuktiNumber,
   getNextTaxDocNumber,
   isTaxUraianMismatchedWithBelanja,
@@ -112,11 +120,14 @@ interface LpjState {
   bangunanList: BangunanProyek[];
   selectedBangunanId: string;
   activeSubTabDaftarBarang: SubTabDaftarBarang;
+  hideDaftarBarang: boolean;
+  hideDaftarTukang: boolean;
   absenTukangList: AbsenMingguanTukang[];
   selectedAbsenWeekId: string;
   formatRekapTukang: '1_minggu' | '2_minggu';
   selectedSubWeek: 1 | 2;
   customBahanList: CustomBahanItem[];
+  masterBahanList: MasterBahanItem[];
 
   // Print & Toast States
   isPrintModalOpen: boolean;
@@ -250,6 +261,10 @@ interface LpjState {
 
   // Actions untuk Daftar Barang & Absen Tukang
   setActiveSubTabDaftarBarang: (subTab: SubTabDaftarBarang) => void;
+  setHideDaftarBarang: (hidden: boolean) => void;
+  setHideDaftarTukang: (hidden: boolean) => void;
+  toggleHideDaftarBarang: () => void;
+  toggleHideDaftarTukang: () => void;
   setSelectedAbsenWeekId: (id: string) => void;
   setFormatRekapTukang: (fmt: '1_minggu' | '2_minggu') => void;
   setSelectedSubWeek: (subWeek: 1 | 2) => void;
@@ -316,10 +331,25 @@ interface LpjState {
   syncDakFisikSchedule: () => void;
   addCustomBahan: (item: Omit<CustomBahanItem, 'id'>) => void;
   deleteCustomBahan: (id: string) => void;
+  addMasterBahan: (item: Omit<MasterBahanItem, 'id' | 'updatedAt'>) => void;
+  updateMasterBahan: (id: string, updates: Partial<Omit<MasterBahanItem, 'id'>>) => void;
+  deleteMasterBahan: (id: string) => void;
+  upsertMasterBahanFromSubItems: (subItems: SubItem[]) => number;
+  syncMasterBahanFromTransactions: () => number;
+  loadDefaultMasterBahanCatalog: () => number;
+  clearMasterBahanCatalog: () => void;
   batchUpdateMaterialPrice: (params: {
     namaBarang: string;
     namaSatuan?: string;
     newHarga: number;
+    scope: 'all' | 'specific_month';
+    monthKey?: string;
+  }) => number;
+  batchUpdateMaterialName: (params: {
+    oldNamaBarang: string;
+    namaSatuan?: string;
+    newNamaBarang: string;
+    newNamaSatuan?: string;
     scope: 'all' | 'specific_month';
     monthKey?: string;
   }) => number;
@@ -398,7 +428,13 @@ function cloneForSnapshot<T>(val: T): T {
 function buildSnapshotFromState(
   state: Pick<
     LpjState,
-    'profile' | 'transactions' | 'pajakRows' | 'bangunanList' | 'absenTukangList' | 'customBahanList'
+    | 'profile'
+    | 'transactions'
+    | 'pajakRows'
+    | 'bangunanList'
+    | 'absenTukangList'
+    | 'customBahanList'
+    | 'masterBahanList'
   >,
   label: string
 ): DataSnapshot {
@@ -412,6 +448,7 @@ function buildSnapshotFromState(
     bangunanList: cloneForSnapshot(state.bangunanList),
     absenTukangList: cloneForSnapshot(state.absenTukangList),
     customBahanList: cloneForSnapshot(state.customBahanList),
+    masterBahanList: cloneForSnapshot(state.masterBahanList),
   };
 }
 
@@ -425,6 +462,7 @@ function pushUndoSnapshot(
     | 'bangunanList'
     | 'absenTukangList'
     | 'customBahanList'
+    | 'masterBahanList'
   >,
   label: string
 ): DataSnapshot[] {
@@ -869,11 +907,14 @@ export const useLpjStore = create<LpjState>()(
       bangunanList: INITIAL_BANGUNAN_LIST,
       selectedBangunanId: 'bangunan-1',
       activeSubTabDaftarBarang: 'bahan',
+      hideDaftarBarang: false,
+      hideDaftarTukang: false,
       absenTukangList: INITIAL_ABSEN_DATA,
       selectedAbsenWeekId: 'absen-minggu-4',
       formatRekapTukang: '1_minggu',
       selectedSubWeek: 1,
       customBahanList: [],
+      masterBahanList: INITIAL_MASTER_BAHAN_LIST,
 
       isPrintModalOpen: false,
       printModalDocTitle: 'Buku Kas Umum (BKU)',
@@ -926,6 +967,9 @@ export const useLpjStore = create<LpjState>()(
             bangunanList: cloneForSnapshot(target.bangunanList),
             absenTukangList: cloneForSnapshot(target.absenTukangList),
             customBahanList: cloneForSnapshot(target.customBahanList),
+            masterBahanList: target.masterBahanList
+              ? cloneForSnapshot(target.masterBahanList)
+              : state.masterBahanList,
             undoSnapshots: nextUndo,
             redoSnapshots: nextRedo,
           };
@@ -969,6 +1013,9 @@ export const useLpjStore = create<LpjState>()(
             bangunanList: cloneForSnapshot(target.bangunanList),
             absenTukangList: cloneForSnapshot(target.absenTukangList),
             customBahanList: cloneForSnapshot(target.customBahanList),
+            masterBahanList: target.masterBahanList
+              ? cloneForSnapshot(target.masterBahanList)
+              : state.masterBahanList,
             undoSnapshots: nextUndo,
             redoSnapshots: nextRedo,
             toast: {
@@ -1016,6 +1063,9 @@ export const useLpjStore = create<LpjState>()(
             bangunanList: cloneForSnapshot(target.bangunanList),
             absenTukangList: cloneForSnapshot(target.absenTukangList),
             customBahanList: cloneForSnapshot(target.customBahanList),
+            masterBahanList: target.masterBahanList
+              ? cloneForSnapshot(target.masterBahanList)
+              : state.masterBahanList,
             undoSnapshots: nextUndo,
             redoSnapshots: nextRedo,
             toast: {
@@ -1279,6 +1329,11 @@ export const useLpjStore = create<LpjState>()(
                   : createEmptyAbsenData(data.profile.namaSekolah || '', ''),
               selectedAbsenWeekId: data.absenTukangList?.[0]?.id || 'absen-minggu-4',
               customBahanList: Array.isArray(data.customBahanList) ? data.customBahanList : [],
+              masterBahanList: Array.isArray(data.masterBahanList)
+                ? data.masterBahanList
+                : INITIAL_MASTER_BAHAN_LIST,
+              hideDaftarBarang: Boolean(data.hideDaftarBarang),
+              hideDaftarTukang: Boolean(data.hideDaftarTukang),
               isBlankReset: false,
               isBackupModalOpen: false,
             };
@@ -2612,7 +2667,24 @@ export const useLpjStore = create<LpjState>()(
           swapRenumberInitialTxIds: null,
         }),
 
-      setActiveTab: (tab) => set({ activeTab: tab }),
+      setActiveTab: (tab) =>
+        set((state) => {
+          if (tab === 'daftar-barang') {
+            return {
+              activeTab: 'daftar-barang',
+              activeSubTabDaftarBarang: 'bahan',
+              hideDaftarBarang: false,
+            };
+          }
+          if (tab === 'daftar-tukang') {
+            return {
+              activeTab: 'daftar-tukang',
+              activeSubTabDaftarBarang: 'tukang',
+              hideDaftarTukang: false,
+            };
+          }
+          return { activeTab: tab };
+        }),
 
       setSelectedTransactionForKwitansi: (id) =>
         set({ selectedTransactionIdForKwitansi: id }),
@@ -2661,6 +2733,12 @@ export const useLpjStore = create<LpjState>()(
               ? 'Buku Pembantu Pajak (BKU Pajak)'
               : state.activeTab === 'kwitansi'
               ? 'Kwitansi Pengeluaran'
+              : state.activeTab === 'daftar-tukang'
+              ? 'Absen Harian Tukang'
+              : state.activeTab === 'daftar-barang'
+              ? state.activeSubTabDaftarBarang === 'bahan'
+                ? 'Daftar Bahan Material'
+                : 'Absen Harian Tukang'
               : 'Laporan Pertanggungjawaban DAK Fisik'),
         })),
 
@@ -2720,6 +2798,9 @@ export const useLpjStore = create<LpjState>()(
           absenTukangList: createEmptyAbsenData(EMPTY_PROFILE.namaSekolah, ''),
           selectedAbsenWeekId: 'absen-minggu-4',
           customBahanList: [],
+          masterBahanList: [],
+          hideDaftarBarang: false,
+          hideDaftarTukang: false,
           toast: {
             id: `toast-${Date.now()}`,
             type: 'success',
@@ -2863,7 +2944,72 @@ export const useLpjStore = create<LpjState>()(
 
       // Reducers Daftar Barang / Belanja & Absen Tukang
       setActiveSubTabDaftarBarang: (subTab) =>
-        set({ activeSubTabDaftarBarang: subTab }),
+        set({
+          activeSubTabDaftarBarang: subTab,
+          activeTab: subTab === 'tukang' ? 'daftar-tukang' : 'daftar-barang',
+          ...(subTab === 'tukang' ? { hideDaftarTukang: false } : { hideDaftarBarang: false }),
+        }),
+
+      setHideDaftarBarang: (hidden) =>
+        set((state) => {
+          const isViewingBarang =
+            state.activeTab === 'daftar-barang' && state.activeSubTabDaftarBarang === 'bahan';
+          return {
+            hideDaftarBarang: hidden,
+            activeTab: hidden && (state.activeTab === 'daftar-barang' || isViewingBarang)
+              ? 'dashboard'
+              : state.activeTab,
+            toast: hidden
+              ? {
+                  id: `toast-${Date.now()}`,
+                  type: 'info',
+                  title: 'Daftar Barang Disembunyikan',
+                  message:
+                    'Menu Daftar Barang/Belanja disembunyikan dari daftar utama. Klik "Tampilkan" pada bagian Menu Tersembunyi di sidebar kiri untuk memunculkannya kembali.',
+                }
+              : {
+                  id: `toast-${Date.now()}`,
+                  type: 'success',
+                  title: 'Daftar Barang Ditampilkan',
+                  message: 'Menu Daftar Barang/Belanja telah ditampilkan kembali di sidebar kiri.',
+                },
+          };
+        }),
+
+      setHideDaftarTukang: (hidden) =>
+        set((state) => {
+          const isViewingTukang =
+            state.activeTab === 'daftar-tukang' ||
+            (state.activeTab === 'daftar-barang' && state.activeSubTabDaftarBarang === 'tukang');
+          return {
+            hideDaftarTukang: hidden,
+            activeTab: hidden && isViewingTukang ? 'dashboard' : state.activeTab,
+            toast: hidden
+              ? {
+                  id: `toast-${Date.now()}`,
+                  type: 'info',
+                  title: 'Daftar Tukang Disembunyikan',
+                  message:
+                    'Menu Daftar Tukang disembunyikan dari daftar utama. Klik "Tampilkan" pada bagian Menu Tersembunyi di sidebar kiri untuk memunculkannya kembali.',
+                }
+              : {
+                  id: `toast-${Date.now()}`,
+                  type: 'success',
+                  title: 'Daftar Tukang Ditampilkan',
+                  message: 'Menu Daftar Tukang telah ditampilkan kembali di sidebar kiri.',
+                },
+          };
+        }),
+
+      toggleHideDaftarBarang: () => {
+        const nextHidden = !useLpjStore.getState().hideDaftarBarang;
+        useLpjStore.getState().setHideDaftarBarang(nextHidden);
+      },
+
+      toggleHideDaftarTukang: () => {
+        const nextHidden = !useLpjStore.getState().hideDaftarTukang;
+        useLpjStore.getState().setHideDaftarTukang(nextHidden);
+      },
 
       setSelectedAbsenWeekId: (id) =>
         set({ selectedAbsenWeekId: id }),
@@ -3339,6 +3485,201 @@ export const useLpjStore = create<LpjState>()(
           customBahanList: state.customBahanList.filter((b) => b.id !== id),
         })),
 
+      addMasterBahan: (item) =>
+        set((state) => {
+          const cleanName = (item.namaBarang || '').trim();
+          if (!cleanName) return state;
+          const cleanUnit = item.namaSatuan?.trim() ? normalizeUnit(item.namaSatuan.trim()) : 'Unit';
+          const price = Number(item.harga) || 0;
+          const key = normalizeMaterialKey(cleanName);
+          const now = new Date().toISOString();
+
+          const existingIdx = (state.masterBahanList || []).findIndex(
+            (m) => normalizeMaterialKey(m.namaBarang) === key
+          );
+
+          if (existingIdx >= 0) {
+            const nextList = [...state.masterBahanList];
+            nextList[existingIdx] = {
+              ...nextList[existingIdx],
+              namaBarang: cleanName,
+              namaSatuan: cleanUnit,
+              harga: price,
+              kategori: item.kategori || nextList[existingIdx].kategori || 'Lainnya',
+              updatedAt: now,
+            };
+            return {
+              undoSnapshots: pushUndoSnapshot(state, `Perbarui Katalog (${cleanName})`),
+              redoSnapshots: [],
+              masterBahanList: nextList,
+            };
+          }
+
+          return {
+            undoSnapshots: pushUndoSnapshot(state, `Tambah Katalog Barang (${cleanName})`),
+            redoSnapshots: [],
+            masterBahanList: [
+              {
+                id: `mb-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+                namaBarang: cleanName,
+                namaSatuan: cleanUnit,
+                harga: price,
+                kategori: item.kategori || 'Lainnya',
+                updatedAt: now,
+              },
+              ...(state.masterBahanList || []),
+            ],
+          };
+        }),
+
+      updateMasterBahan: (id, updates) =>
+        set((state) => ({
+          undoSnapshots: pushUndoSnapshot(state, 'Edit Katalog Barang'),
+          redoSnapshots: [],
+          masterBahanList: (state.masterBahanList || []).map((m) =>
+            m.id === id
+              ? {
+                  ...m,
+                  ...updates,
+                  namaBarang:
+                    updates.namaBarang !== undefined ? updates.namaBarang.trim() : m.namaBarang,
+                  namaSatuan:
+                    updates.namaSatuan !== undefined && updates.namaSatuan.trim()
+                      ? normalizeUnit(updates.namaSatuan.trim())
+                      : m.namaSatuan,
+                  harga: updates.harga !== undefined ? Number(updates.harga) || 0 : m.harga,
+                  updatedAt: new Date().toISOString(),
+                }
+              : m
+          ),
+        })),
+
+      deleteMasterBahan: (id) =>
+        set((state) => {
+          const target = (state.masterBahanList || []).find((m) => m.id === id);
+          return {
+            undoSnapshots: pushUndoSnapshot(
+              state,
+              `Hapus Katalog Barang (${target?.namaBarang || id})`
+            ),
+            redoSnapshots: [],
+            masterBahanList: (state.masterBahanList || []).filter((m) => m.id !== id),
+          };
+        }),
+
+      upsertMasterBahanFromSubItems: (subItems) => {
+        if (!Array.isArray(subItems) || subItems.length === 0) return 0;
+        let addedCount = 0;
+
+        set((state) => {
+          const existingKeys = new Set(
+            (state.masterBahanList || []).map((m) => normalizeMaterialKey(m.namaBarang))
+          );
+          const toAdd: MasterBahanItem[] = [];
+          const now = new Date().toISOString();
+
+          subItems.forEach((sub, idx) => {
+            const cleanName = (sub.nama || '').trim();
+            if (!cleanName) return;
+            const key = normalizeMaterialKey(cleanName);
+            if (!key || existingKeys.has(key)) return;
+            existingKeys.add(key);
+            toAdd.push({
+              id: `mb-sub-${Date.now()}-${idx}-${Math.random().toString(36).substring(2, 5)}`,
+              namaBarang: cleanName,
+              namaSatuan: sub.satuan?.trim() ? normalizeUnit(sub.satuan.trim()) : 'Unit',
+              harga: Number(sub.hargaSatuan) || 0,
+              kategori: 'Lainnya',
+              updatedAt: now,
+            });
+          });
+
+          if (toAdd.length === 0) return state;
+          addedCount = toAdd.length;
+          return {
+            masterBahanList: [...toAdd, ...(state.masterBahanList || [])],
+          };
+        });
+
+        return addedCount;
+      },
+
+      syncMasterBahanFromTransactions: () => {
+        let addedCount = 0;
+        set((state) => {
+          const realized = extractDaftarBahan(state.transactions, true);
+          const combinedSource = [...realized, ...(state.customBahanList || [])];
+          const existingKeys = new Set(
+            (state.masterBahanList || []).map((m) => normalizeMaterialKey(m.namaBarang))
+          );
+          const newItems: MasterBahanItem[] = [];
+          const now = new Date().toISOString();
+
+          combinedSource.forEach((item, idx) => {
+            const cleanName = (item.namaBarang || '').trim();
+            if (!cleanName) return;
+            const key = normalizeMaterialKey(cleanName);
+            if (!key || existingKeys.has(key)) return;
+            existingKeys.add(key);
+            newItems.push({
+              id: `mb-sync-${Date.now()}-${idx}`,
+              namaBarang: cleanName,
+              namaSatuan: item.namaSatuan?.trim() ? normalizeUnit(item.namaSatuan.trim()) : 'Unit',
+              harga: Number(item.harga) || 0,
+              kategori: 'Lainnya',
+              updatedAt: now,
+            });
+          });
+
+          if (newItems.length === 0) return state;
+          addedCount = newItems.length;
+          return {
+            undoSnapshots: pushUndoSnapshot(
+              state,
+              `Tarik ${newItems.length} Barang dari Nota Belanja ke Katalog`
+            ),
+            redoSnapshots: [],
+            masterBahanList: [...newItems, ...(state.masterBahanList || [])],
+          };
+        });
+        return addedCount;
+      },
+
+      loadDefaultMasterBahanCatalog: () => {
+        let addedCount = 0;
+        set((state) => {
+          const existingKeys = new Set(
+            (state.masterBahanList || []).map((m) => normalizeMaterialKey(m.namaBarang))
+          );
+          const missing = INITIAL_MASTER_BAHAN_LIST.filter(
+            (m) => !existingKeys.has(normalizeMaterialKey(m.namaBarang))
+          ).map((m) => ({
+            ...m,
+            id: `mb-std-${m.id}-${Date.now()}`,
+            updatedAt: new Date().toISOString(),
+          }));
+
+          if (missing.length === 0) return state;
+          addedCount = missing.length;
+          return {
+            undoSnapshots: pushUndoSnapshot(state, `Muat ${missing.length} Katalog Standar DAK`),
+            redoSnapshots: [],
+            masterBahanList: [...(state.masterBahanList || []), ...missing],
+          };
+        });
+        return addedCount;
+      },
+
+      clearMasterBahanCatalog: () =>
+        set((state) => {
+          if (!state.masterBahanList || state.masterBahanList.length === 0) return state;
+          return {
+            undoSnapshots: pushUndoSnapshot(state, 'Kosongkan Katalog Harga & Satuan'),
+            redoSnapshots: [],
+            masterBahanList: [],
+          };
+        }),
+
       batchUpdateMaterialPrice: ({ namaBarang, namaSatuan, newHarga, scope, monthKey }) => {
         let updatedCount = 0;
 
@@ -3502,12 +3843,22 @@ export const useLpjStore = create<LpjState>()(
             }
           }
 
+          const updatedMasterBahan =
+            scope === 'all'
+              ? (state.masterBahanList || []).map((mb) =>
+                  isExactMaterialMatch(mb.namaBarang, namaBarang, mb.namaSatuan, namaSatuan)
+                    ? { ...mb, harga: newHarga, updatedAt: new Date().toISOString() }
+                    : mb
+                )
+              : state.masterBahanList;
+
           return {
             undoSnapshots: pushUndoSnapshot(state, `Ubah Harga Bahan (${namaBarang})`),
             redoSnapshots: [],
             transactions: updatedTransactions,
             pajakRows: syncLinkedTaxMetadataWithTransactions(updatedTransactions, nextPajakRows),
             customBahanList: updatedCustomBahan,
+            masterBahanList: updatedMasterBahan,
             toast: hasPaidTaxWarning
               ? {
                   id: `toast-${Date.now()}`,
@@ -3522,10 +3873,244 @@ export const useLpjStore = create<LpjState>()(
 
         return updatedCount;
       },
+
+      batchUpdateMaterialName: ({
+        oldNamaBarang,
+        namaSatuan,
+        newNamaBarang,
+        newNamaSatuan,
+        scope,
+        monthKey,
+      }) => {
+        const trimmedNewName = (newNamaBarang || '').trim();
+        const trimmedNewUnit = (newNamaSatuan || '').trim();
+        if (!trimmedNewName) return 0;
+
+        let updatedCount = 0;
+        let updatedCustomCount = 0;
+
+        const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const replaceBoundedToken = (text: string, token: string, replacement: string): string => {
+          const t = token.trim();
+          if (!t) return text;
+          const regex = new RegExp(
+            `(^|[\\s,;:/(\\[\\-])${escapeRegex(t)}(?=$|[\\s,;:/\\)\\].-])`,
+            'gi'
+          );
+          return text.replace(regex, `$1${replacement}`);
+        };
+
+        const renameSingleTxUraian = (
+          tx: Transaction,
+          oldInfo: ReturnType<typeof extractSingleTxMaterialInfo>
+        ): string => {
+          const raw = tx.uraian || '';
+          const suffixMatch = raw.match(/(\s*\((?:DPP|tidak dipungut)[^)]*\)\s*)$/i);
+          const suffix = suffixMatch ? suffixMatch[1] : '';
+          const head = suffixMatch ? raw.slice(0, raw.length - suffix.length) : raw;
+
+          const qtyUnitRegex =
+            /(?:^|\s)(\d+(?:[.,]\d+)?)\s*(trek|truk|truck|ret|rit|sak|zak|m3|meter|m|kubik|kbk|batang|btg|lembar|lbr|dus|dos|kg|kilo|buah|bh|unit|roll|rol|kaleng|klg|paket|pkt|lonjor)\b/i;
+          const qtyMatch = head.match(qtyUnitRegex);
+
+          let candidateHead = replaceBoundedToken(head, oldInfo.namaBarang, trimmedNewName);
+          if (candidateHead === head && oldNamaBarang.trim() !== oldInfo.namaBarang.trim()) {
+            candidateHead = replaceBoundedToken(head, oldNamaBarang, trimmedNewName);
+          }
+
+          if (trimmedNewUnit && qtyMatch && candidateHead.match(qtyUnitRegex)) {
+            candidateHead = candidateHead.replace(qtyUnitRegex, (m, qtyStr) => {
+              const leadingSpace = m.startsWith(' ') ? ' ' : '';
+              return `${leadingSpace}${qtyStr} ${trimmedNewUnit}`;
+            });
+          }
+
+          const candidateFull = `${candidateHead.trim()}${suffix}`.trim();
+          const verified = extractSingleTxMaterialInfo({ ...tx, uraian: candidateFull });
+          if (isExactMaterialMatch(verified.namaBarang, cleanMaterialName(trimmedNewName))) {
+            return candidateFull;
+          }
+
+          const prefixMatch = head.match(
+            /^((?:belanja|beli|pembelian|pengadaan|material|biaya|ongkos)\s+)/i
+          );
+          const prefix = prefixMatch ? prefixMatch[1] : 'Pembelian ';
+          const unitToUse = trimmedNewUnit || (qtyMatch ? qtyMatch[2] : '');
+          const qtyPart = qtyMatch ? ` ${qtyMatch[1]} ${unitToUse}` : '';
+          return `${prefix}${trimmedNewName}${qtyPart}${suffix}`.trim();
+        };
+
+        set((state) => {
+          const changedTxIds = new Set<string>();
+          const changedTxByBukti = new Set<string>();
+
+          const updatedTransactions = state.transactions.map((tx) => {
+            if (tx.jenis !== 'PENGELUARAN' || tx.pengeluaran <= 0 || tx.metode === 'TARIK_TUNAI') {
+              return tx;
+            }
+
+            if (scope === 'specific_month' && monthKey && monthKey !== 'ALL') {
+              const my = extractMonthAndYear(tx.tanggal);
+              const mName = my?.month || 'Agustus';
+              const yr = my?.year || 2026;
+              const mIdx = BULAN_LIST.findIndex((m) => m.toLowerCase() === mName.toLowerCase());
+              const padM = String(mIdx >= 0 ? mIdx + 1 : 8).padStart(2, '0');
+              const txKey = `${yr}-${padM}`;
+              if (txKey !== monthKey) return tx;
+            }
+
+            let txModified = false;
+
+            if (tx.subItems && tx.subItems.length > 0) {
+              const oldSubItems = tx.subItems;
+              const matchedRawTokens: string[] = [];
+              const updatedSubItems = oldSubItems.map((si) => {
+                if (isExactMaterialMatch(si.nama, oldNamaBarang, si.satuan, namaSatuan)) {
+                  txModified = true;
+                  matchedRawTokens.push(si.nama);
+                  return {
+                    ...si,
+                    nama: trimmedNewName,
+                    satuan: trimmedNewUnit || si.satuan,
+                  };
+                }
+                return si;
+              });
+
+              if (txModified) {
+                updatedCount++;
+                changedTxIds.add(tx.id);
+                if (tx.nomorBukti) changedTxByBukti.add(tx.nomorBukti.trim());
+
+                let nextUraian = tx.uraian;
+                const oldSummary = formatSubItemsForDinasUraian(oldSubItems);
+                const newSummary = formatSubItemsForDinasUraian(updatedSubItems);
+                if (oldSummary && newSummary && nextUraian.toLowerCase().includes(oldSummary.toLowerCase())) {
+                  const idx = nextUraian.toLowerCase().indexOf(oldSummary.toLowerCase());
+                  nextUraian =
+                    nextUraian.slice(0, idx) +
+                    newSummary +
+                    nextUraian.slice(idx + oldSummary.length);
+                } else {
+                  const suffixMatch = nextUraian.match(/(\s*\((?:DPP|tidak dipungut)[^)]*\)\s*)$/i);
+                  const suffix = suffixMatch ? suffixMatch[1] : '';
+                  let head = suffixMatch
+                    ? nextUraian.slice(0, nextUraian.length - suffix.length)
+                    : nextUraian;
+                  const tokens = Array.from(new Set([...matchedRawTokens, oldNamaBarang]));
+                  tokens.forEach((tok) => {
+                    head = replaceBoundedToken(head, tok, trimmedNewName);
+                  });
+                  nextUraian = `${head.trim()}${suffix}`.trim();
+                }
+
+                return {
+                  ...tx,
+                  uraian: nextUraian,
+                  subItems: updatedSubItems,
+                };
+              }
+            } else if (!isNonMaterialTransactionUraian(tx.uraian)) {
+              const info = extractSingleTxMaterialInfo(tx);
+              if (isExactMaterialMatch(info.namaBarang, oldNamaBarang, info.namaSatuan, namaSatuan)) {
+                updatedCount++;
+                changedTxIds.add(tx.id);
+                if (tx.nomorBukti) changedTxByBukti.add(tx.nomorBukti.trim());
+                return {
+                  ...tx,
+                  uraian: renameSingleTxUraian(tx, info),
+                };
+              }
+            }
+
+            return tx;
+          });
+
+          const updatedCustomBahan = state.customBahanList.map((cb) => {
+            if (isExactMaterialMatch(cb.namaBarang, oldNamaBarang, cb.namaSatuan, namaSatuan)) {
+              updatedCustomCount++;
+              const nextUnit = trimmedNewUnit ? normalizeUnit(trimmedNewUnit) : cb.namaSatuan;
+              return {
+                ...cb,
+                namaBarang: trimmedNewName,
+                namaSatuan: nextUnit,
+                satuanDisplay: `${(cb.volume || 1).toLocaleString('id-ID')} ${nextUnit}`,
+              };
+            }
+            return cb;
+          });
+
+          let nextPajakRows = state.pajakRows;
+          if (changedTxIds.size > 0 && state.pajakRows.length > 0) {
+            const changedTxMap = new Map<string, Transaction>();
+            const changedBuktiMap = new Map<string, Transaction>();
+            updatedTransactions.forEach((tx) => {
+              if (changedTxIds.has(tx.id)) {
+                changedTxMap.set(tx.id, tx);
+                if (tx.nomorBukti) changedBuktiMap.set(tx.nomorBukti.trim(), tx);
+              }
+            });
+
+            nextPajakRows = state.pajakRows.map((p) => {
+              const matchedTx = p.linkedTxId
+                ? changedTxMap.get(p.linkedTxId)
+                : p.nomorBukti
+                ? changedBuktiMap.get(p.nomorBukti.trim())
+                : undefined;
+              if (!matchedTx || p.isNihilTax) return p;
+              return {
+                ...p,
+                uraian: buildUpdatedLinkedPajakUraian(
+                  p,
+                  matchedTx.uraian,
+                  matchedTx.penerima || ''
+                ),
+              };
+            });
+          }
+
+          let updatedMasterCount = 0;
+          const updatedMasterBahan =
+            scope === 'all'
+              ? (state.masterBahanList || []).map((mb) => {
+                  if (isExactMaterialMatch(mb.namaBarang, oldNamaBarang, mb.namaSatuan, namaSatuan)) {
+                    updatedMasterCount++;
+                    const nextUnit = trimmedNewUnit ? normalizeUnit(trimmedNewUnit) : mb.namaSatuan;
+                    return {
+                      ...mb,
+                      namaBarang: trimmedNewName,
+                      namaSatuan: nextUnit,
+                      updatedAt: new Date().toISOString(),
+                    };
+                  }
+                  return mb;
+                })
+              : state.masterBahanList;
+
+          const totalUpdated = updatedCount + updatedCustomCount + updatedMasterCount;
+          if (totalUpdated === 0) {
+            return state;
+          }
+
+          return {
+            undoSnapshots: pushUndoSnapshot(
+              state,
+              `Ubah Nama Bahan (${oldNamaBarang} → ${trimmedNewName})`
+            ),
+            redoSnapshots: [],
+            transactions: updatedTransactions,
+            pajakRows: syncLinkedTaxMetadataWithTransactions(updatedTransactions, nextPajakRows),
+            customBahanList: updatedCustomBahan,
+            masterBahanList: updatedMasterBahan,
+          };
+        });
+
+        return updatedCount + updatedCustomCount;
+      },
     }),
     {
       name: 'ah-beres-lpj-storage-v2',
-      version: 6,
+      version: 8,
       migrate: (persistedState: any, version: number) => {
         if (version < 2 && persistedState && persistedState.transactions) {
           persistedState.transactions = persistedState.transactions.map((tx: any) => {
@@ -3537,6 +4122,28 @@ export const useLpjStore = create<LpjState>()(
         }
         if (persistedState) {
           const isBlankReset = Boolean(persistedState.isBlankReset);
+          persistedState.hideDaftarBarang = false;
+          persistedState.hideDaftarTukang = false;
+          if (!Array.isArray(persistedState.masterBahanList)) {
+            persistedState.masterBahanList = isBlankReset ? [] : INITIAL_MASTER_BAHAN_LIST;
+          } else if (!isBlankReset && version < 8) {
+            const existingMap = new Map<string, any>();
+            persistedState.masterBahanList.forEach((item: any) => {
+              const key = normalizeMaterialKey(item?.namaBarang || '');
+              if (key) existingMap.set(key, item);
+            });
+            INITIAL_MASTER_BAHAN_LIST.forEach((defItem) => {
+              const key = normalizeMaterialKey(defItem.namaBarang);
+              if (!key) return;
+              const prev = existingMap.get(key);
+              if (!prev) {
+                existingMap.set(key, defItem);
+              } else if (typeof prev.id === 'string' && prev.id.startsWith('mb-')) {
+                existingMap.set(key, defItem);
+              }
+            });
+            persistedState.masterBahanList = Array.from(existingMap.values());
+          }
           if (persistedState.profile) {
             persistedState.profile.tanggalTutupBuku = formatToSlashDate(
               persistedState.profile.tanggalTutupBuku ||
@@ -3645,6 +4252,11 @@ export const useLpjStore = create<LpjState>()(
       onRehydrateStorage: () => (state) => {
         if (state) {
           const isBlankReset = Boolean(state.isBlankReset);
+          state.hideDaftarBarang = false;
+          state.hideDaftarTukang = false;
+          if (!Array.isArray(state.masterBahanList)) {
+            state.masterBahanList = isBlankReset ? [] : INITIAL_MASTER_BAHAN_LIST;
+          }
           if (state.profile) {
             state.profile.tanggalTutupBuku = formatToSlashDate(
               state.profile.tanggalTutupBuku ||

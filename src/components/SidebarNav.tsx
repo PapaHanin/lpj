@@ -13,6 +13,7 @@ import {
   X,
   Building,
   PackageCheck,
+  Users,
   HardDrive,
   FileCheck2,
   HelpCircle,
@@ -53,7 +54,18 @@ export const SidebarNav: React.FC = () => {
     { id: 'bk-bank', label: 'BK Bank', icon: Landmark, desc: 'Rekening giro/tabungan' },
     { id: 'bku-pajak', label: 'BKU Pajak', icon: FileCheck2, desc: 'Buku Pembantu Pajak' },
     { id: 'kwitansi', label: 'Cetak Kwitansi', icon: Receipt, desc: 'Format cetak resmi' },
-    { id: 'daftar-barang', label: 'Daftar Barang/Belanja', icon: PackageCheck, desc: 'Bahan & Upah Tukang' },
+    {
+      id: 'daftar-barang',
+      label: 'Daftar Barang/Belanja',
+      icon: PackageCheck,
+      desc: 'Katalog & Rekap Bahan',
+    },
+    {
+      id: 'daftar-tukang',
+      label: 'Daftar Tukang',
+      icon: Users,
+      desc: 'Absen & Upah Tukang',
+    },
   ];
 
   return (
@@ -184,7 +196,7 @@ export const SidebarNav: React.FC = () => {
                   setActiveTab(item.id);
                   setMobileMenuOpen(false);
                 }}
-                className={`w-full flex items-center space-x-3 px-3 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer text-left ${
+                className={`w-full flex items-center space-x-3 px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer text-left transition-all ${
                   isActive
                     ? 'bg-amber-400 text-purple-950 font-black shadow-md shadow-amber-400/20 border-l-4 border-purple-950'
                     : 'text-purple-100 hover:bg-purple-900/60 hover:text-amber-300'
@@ -196,7 +208,7 @@ export const SidebarNav: React.FC = () => {
                   }`}
                 />
                 <div className="flex-1 truncate">
-                  <div className="leading-tight">{item.label}</div>
+                  <div className="leading-tight truncate">{item.label}</div>
                   <div
                     className={`text-[10px] font-normal truncate ${
                       isActive ? 'text-purple-900' : 'text-purple-300/70'

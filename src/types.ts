@@ -71,6 +71,7 @@ export type ActiveTab =
   | 'bku-pajak'
   | 'kwitansi'
   | 'daftar-barang'
+  | 'daftar-tukang'
   | 'input';
 
 export type SubTabDaftarBarang = 'bahan' | 'tukang';
@@ -128,6 +129,15 @@ export interface CustomBahanItem {
   namaSatuan: string;
   harga: number;
   total: number;
+}
+
+export interface MasterBahanItem {
+  id: string;
+  namaBarang: string;
+  namaSatuan: string;
+  harga: number;
+  kategori?: string;
+  updatedAt?: string;
 }
 
 export type KategoriPekerja = 'Kepala Tukang' | 'Tukang' | 'Pekerja' | 'Mandor' | 'Knek' | 'TUKANG' | 'KNEK' | string;
@@ -211,4 +221,5 @@ export interface DataSnapshot {
   bangunanList: BangunanProyek[];
   absenTukangList: AbsenMingguanTukang[];
   customBahanList: CustomBahanItem[];
+  masterBahanList?: MasterBahanItem[];
 }

@@ -4,6 +4,7 @@ import {
   BangunanProyek,
   AbsenMingguanTukang,
   CustomBahanItem,
+  MasterBahanItem,
   PajakRowItem,
 } from '../types';
 
@@ -28,6 +29,7 @@ export interface BackupDataPayload {
     bangunanList?: BangunanProyek[];
     absenTukangList?: AbsenMingguanTukang[];
     customBahanList?: CustomBahanItem[];
+    masterBahanList?: MasterBahanItem[];
   };
 }
 
@@ -38,6 +40,7 @@ export const createBackupPayload = (state: {
   bangunanList?: BangunanProyek[];
   absenTukangList?: AbsenMingguanTukang[];
   customBahanList?: CustomBahanItem[];
+  masterBahanList?: MasterBahanItem[];
 }): BackupDataPayload => {
   return {
     app: 'ah-beres-lpj',
@@ -60,6 +63,7 @@ export const createBackupPayload = (state: {
       bangunanList: state.bangunanList || [],
       absenTukangList: state.absenTukangList || [],
       customBahanList: state.customBahanList || [],
+      masterBahanList: state.masterBahanList || [],
     },
   };
 };
@@ -128,6 +132,7 @@ export const validateBackupPayload = (
       bangunanList: Array.isArray(dataToVerify.bangunanList) ? dataToVerify.bangunanList : undefined,
       absenTukangList: Array.isArray(dataToVerify.absenTukangList) ? dataToVerify.absenTukangList : undefined,
       customBahanList: Array.isArray(dataToVerify.customBahanList) ? dataToVerify.customBahanList : undefined,
+      masterBahanList: Array.isArray(dataToVerify.masterBahanList) ? dataToVerify.masterBahanList : undefined,
     },
   };
 

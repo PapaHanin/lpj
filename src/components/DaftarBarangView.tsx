@@ -3,27 +3,28 @@ import { useLpjStore } from '../store/lpjStore';
 import { DaftarBahanTab } from './DaftarBahanTab';
 import { DaftarTukangTab } from './DaftarTukangTab';
 import {
-  Boxes,
   Users,
   PackageCheck,
-  Building2,
-  Receipt,
-  FileSpreadsheet,
-  CheckCircle2,
 } from 'lucide-react';
 import { formatRupiah } from '../utils/calculations';
 import { extractDaftarBahan, calculateUpahJumlah } from '../utils/bahanTukangUtils';
 
 export const DaftarBarangView: React.FC = () => {
   const {
+    activeTab,
     activeSubTabDaftarBarang,
-    setActiveSubTabDaftarBarang,
-    profile,
     transactions,
     customBahanList,
     absenTukangList,
     selectedAbsenWeekId,
   } = useLpjStore();
+
+  const currentMode =
+    activeTab === 'daftar-tukang'
+      ? 'tukang'
+      : activeTab === 'daftar-barang'
+      ? 'bahan'
+      : activeSubTabDaftarBarang;
 
   // Summary counts
   const bahanList = extractDaftarBahan(transactions, true);
@@ -47,14 +48,26 @@ export const DaftarBarangView: React.FC = () => {
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
             <div className="flex items-center space-x-2 text-xs font-bold text-amber-400 uppercase tracking-widest mb-1.5">
-              <PackageCheck className="w-4 h-4" />
-              <span>Lampiran DAK Fisik • Realisasi Belanja & Upah</span>
+              {currentMode === 'tukang' ? (
+                <Users className="w-4 h-4" />
+              ) : (
+                <PackageCheck className="w-4 h-4" />
+              )}
+              <span>
+                {currentMode === 'tukang'
+                  ? 'Lampiran DAK Fisik • Absen & Upah Tenaga Kerja'
+                  : 'Lampiran DAK Fisik • Realisasi Belanja Bahan'}
+              </span>
             </div>
             <h1 className="text-xl sm:text-2xl font-black text-white tracking-tight">
-              Daftar Barang / Belanja & Upah Tenaga Kerja
+              {currentMode === 'tukang'
+                ? 'Daftar Tukang & Absen Harian Upah Kerja'
+                : 'Daftar Barang / Belanja Material'}
             </h1>
             <p className="text-xs sm:text-sm text-purple-200/80 mt-1 max-w-2xl">
-              Rekapitulasi resmi daftar bahan material belanja dan lembar absen harian upah tukang & knek sesuai format format SPJ DAK Fisik.
+              {currentMode === 'tukang'
+                ? 'Lembar absen harian upah tukang, kepala tukang, dan pekerja sesuai format SPJ DAK Fisik.'
+                : 'Rekapitulasi resmi daftar bahan material belanja dari BKU Tunai sesuai format SPJ DAK Fisik.'}
             </p>
           </div>
 
@@ -82,59 +95,11 @@ export const DaftarBarangView: React.FC = () => {
           </div>
         </div>
 
-        {/* Subnavigation Tabs */}
-        <div className="mt-6 pt-4 border-t border-purple-800/40 flex flex-wrap items-center gap-2">
-          <button
-            onClick={() => setActiveSubTabDaftarBarang('bahan')}
-            className={`flex items-center space-x-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all shadow-sm ${
-              activeSubTabDaftarBarang === 'bahan'
-                ? 'bg-amber-400 text-purple-950 ring-2 ring-amber-300/60 font-extrabold'
-                : 'bg-purple-950/60 text-purple-200 hover:bg-purple-900/60 hover:text-white border border-purple-800/50'
-            }`}
-          >
-            <Boxes className="w-4 h-4" />
-            <span>1. Daftar Bahan</span>
-            <span
-              className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
-                activeSubTabDaftarBarang === 'bahan'
-                  ? 'bg-purple-950 text-amber-300'
-                  : 'bg-purple-900 text-purple-200'
-              }`}
-            >
-              {totalBahanCount} Item
-            </span>
-          </button>
-
-          <button
-            onClick={() => setActiveSubTabDaftarBarang('tukang')}
-            className={`flex items-center space-x-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all shadow-sm ${
-              activeSubTabDaftarBarang === 'tukang'
-                ? 'bg-amber-400 text-purple-950 ring-2 ring-amber-300/60 font-extrabold'
-                : 'bg-purple-950/60 text-purple-200 hover:bg-purple-900/60 hover:text-white border border-purple-800/50'
-            }`}
-          >
-            <Users className="w-4 h-4" />
-            <span>2. Daftar Tukang (Absen Harian)</span>
-            <span
-              className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
-                activeSubTabDaftarBarang === 'tukang'
-                  ? 'bg-purple-950 text-amber-300'
-                  : 'bg-purple-900 text-purple-200'
-              }`}
-            >
-              {totalTukangCount} Orang
-            </span>
-          </button>
-        </div>
       </div>
 
       {/* Render Subtab Component */}
       <div className="print:m-0">
-        {activeSubTabDaftarBarang === 'bahan' ? (
-          <DaftarBahanTab />
-        ) : (
-          <DaftarTukangTab />
-        )}
+        {currentMode === 'bahan' ? <DaftarBahanTab /> : <DaftarTukangTab />}
       </div>
     </div>
   );

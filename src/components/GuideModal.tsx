@@ -109,8 +109,8 @@ const GUIDE_SECTIONS: GuideSection[] = [
         desc: 'Saat membuka INPUT TRANSAKSI, pilih jenis transaksi (Belanja Tunai / Belanja Bank / Tarik Tunai SP2D / Dana Masuk Bank), pilih tanggal (tersedia tombol cepat Hari Ini / Kemarin / Tutup Buku), lalu isi Nama Toko/Penerima dan Uraian. Saran riwayat transaksi lama otomatis muncul agar tidak perlu mengetik ulang.',
       },
       {
-        title: '2. Langkah 3 — Isi Nominal atau "+ Tambah Rincian Barang"',
-        desc: 'Masukkan total nominal transaksi langsung, atau klik "+ Tambah Rincian Barang" untuk menginput item nota satu per satu (beserta jumlah/satuan/harga satuan) sekaligus menentukan apakah harga sudah termasuk pajak atau perlu ditambah PPN/PBJT di atasnya.',
+        title: '2. Langkah 3 — Isi Nominal atau "+ Rincian Barang (Auto Satuan & Harga)"',
+        desc: 'Masukkan total nominal transaksi langsung, atau klik "+ Rincian Barang (Auto Satuan & Harga)". Cukup ketik/pilih nama barang dari Katalog Daftar Barang, maka Satuan dan Harga Satuan langsung terisi otomatis — Anda sisa mengisi jumlah/Volume-nya saja. Barang baru juga dapat langsung disimpan ke Katalog untuk kwitansi berikutnya.',
       },
       {
         title: '3. Pajak Otomatis 1-Klik (> Rp2 Juta / Konsumsi / Jasa / Honor P2SP ASN)',
@@ -127,6 +127,10 @@ const GUIDE_SECTIONS: GuideSection[] = [
         detail: 'Pada Pajak Otomatis 1-Klik, opsi default adalah "Sudah Termasuk Pajak" (agar nilai belanja BKU tidak membengkak mendadak) dan "Belum Setor" (agar kas belum terpotong sebelum pajak benar-benar disetor).',
       },
       {
+        name: 'Auto-Isi Satuan & Harga dari Katalog Daftar Barang',
+        detail: 'Saat mengetik nama barang pada Rincian Barang Belanja, daftar saran dari Katalog Harga & Satuan serta riwayat nota langsung muncul. Setelah dipilih, Satuan dan Harga Satuan terisi otomatis dan kursor langsung pindah ke kolom Volume.',
+      },
+      {
         name: 'Edit Belanja & Rincian Nota Sinkron Pajak',
         detail: 'Saat menekan ikon Edit (pensil) pada baris transaksi lama untuk mengubah nominal, item barang, atau metode pembayaran, form Edit lengkap otomatis terbuka dan menyinkronkan nominal pajak "Belum Setor" terkait di BKU Pajak secara proporsional.',
       },
@@ -136,13 +140,13 @@ const GUIDE_SECTIONS: GuideSection[] = [
       },
     ],
     tips: [
+      'Lengkapi daftar harga dan satuan barang sekolah Anda terlebih dahulu di menu Daftar Barang/Belanja → tab "Katalog Harga & Satuan", sehingga saat input banyak kwitansi belanja Anda tidak perlu mengetik satuan dan harga berulang kali.',
       'Untuk honorarium panitia P2SP ASN/PNS (misal "Honor P2SP ASN Gol 3D" atau "Honor Panitia P2SP Gol. III/d"), selalu cantumkan kata "Honor" dan golongannya ("Gol 3D" / "Gol III" = 5%, "Gol IV" = 15%, "Gol I/II" = 0%) agar PPh 21 Final terbaca otomatis.',
       'Untuk belanja pasir atau batu kali murni di atas Rp2 juta, deteksi cerdas otomatis menandainya bebas PPN & PPh 22 sehingga Anda tidak perlu bingung mematikan pajak manual.',
-      'Jika ingin menambahkan atau mengubah item pada transaksi lama yang sudah ada pajaknya, gunakan tombol Edit di baris transaksi — sistem akan menghitung ulang DPP + pajak serta memperbarui pajak Belum Setor secara otomatis.',
     ],
     actionLabel: 'Buka Form Input Transaksi',
     targetModal: 'transaction',
-    keywords: ['input', '3 langkah', 'pajak otomatis', 'bruto', 'dpp', 'pasir', 'siplah', 'deteksi cerdas', 'edit nota', 'rincian barang', 'detail tambahan', 'sisipkan kw', 'honor', 'p2sp', 'asn', 'gol 3d', 'gol iii', 'pph 21'],
+    keywords: ['input', '3 langkah', 'pajak otomatis', 'bruto', 'dpp', 'pasir', 'siplah', 'deteksi cerdas', 'edit nota', 'rincian barang', 'katalog', 'auto isi', 'satuan', 'harga otomatis', 'detail tambahan', 'sisipkan kw', 'honor', 'p2sp', 'asn', 'gol 3d', 'gol iii', 'pph 21'],
   },
   {
     id: 'bku',
@@ -385,50 +389,50 @@ const GUIDE_SECTIONS: GuideSection[] = [
   {
     id: 'daftar-barang',
     number: '08',
-    title: 'Daftar Barang/Belanja & Upah Tukang',
-    subtitle: 'Rekap Material Otomatis, Ubah Harga Massal & Absensi Tukang DAK',
+    title: 'Daftar Barang/Belanja, Katalog Harga & Daftar Tukang',
+    subtitle: 'Katalog Satuan & Harga Otomatis, Ubah Nama/Harga Massal & Absen Tukang',
     icon: PackageCheck,
     summary:
-      'Terdiri dari 2 tab utama: (1) Daftar Bahan untuk merekap total pembelian seluruh jenis material dan mengubah harga satuan secara massal; serta (2) Daftar Tukang untuk mengelola absensi harian dan tanda terima upah tukang per bangunan.',
+      'Menu Daftar Barang/Belanja kini dilengkapi tab "Katalog Harga & Satuan (Auto-Isi Kwitansi)" yang berisi 125+ daftar material bangunan, alat kerja, sanitasi, listrik, hingga ATK beserta satuan dan harganya agar saat menginput kwitansi belanja cukup mengetik nama barang dan sisa mengisi volumenya saja. Daftar Tukang tersedia langsung di navigasi sidebar kiri tepat di bawah Daftar Barang/Belanja.',
     steps: [
       {
-        title: '1. Tab Daftar Bahan — Pantau Rekap Material',
-        desc: 'Semua barang dari rincian nota transaksi otomatis terkumpul di sini. Anda bisa menyaring per bulan, menambah item bahan manual, atau klik "Ubah Harga" pada suatu material untuk memperbarui harga satuan sekaligus di transaksi terkait.',
+        title: '1. Atur Katalog Harga & Satuan di Daftar Barang/Belanja',
+        desc: 'Buka tab "Katalog Harga & Satuan (Auto-Isi Kwitansi)" di bagian atas halaman Daftar Barang/Belanja. Aplikasi sudah menyediakan 125+ item barang siap pakai (Pasir, Semen, Besi, Kayu/Lata, Seng Spandek, Cat, Tegel, Pipa, Listrik, Sanitasi, Alat Kerja, Konsumsi & ATK) beserta satuan dan harganya. Anda dapat menambah barang baru, mengubah satuan/harga, atau klik "Tarik dari Nota Belanja".',
       },
       {
-        title: '2. Tab Daftar Tukang — Pilih Bangunan & Periode DAK',
-        desc: 'Pilih nama bangunan/pekerjaan (atau tambah bangunan baru), lalu pilih periode jadwal DAK 2-mingguan (atau ubah ke tampilan 1-mingguan).',
+        title: '2. Gunakan Saat Input Kwitansi (Cukup Ketik Nama -> Sisa Isi Volume)',
+        desc: 'Saat menginput kwitansi di form Input Transaksi dan membuka "+ Rincian Barang (Auto Satuan & Harga)", cukup ketik atau pilih nama barang yang ada di Katalog. Satuan dan Harga Satuan langsung terisi otomatis dan kursor berpindah ke kolom Volume. Barang di Katalog yang belum dibeli tidak akan menggelembungkan Total Rekap Belanja LPJ.',
       },
       {
-        title: '3. Isi Absensi Harian (I–VII) & Upah Pekerja',
-        desc: 'Klik sel hari kerja (1 = masuk, 0 = libur/tidak masuk), atur Hari Libur Bersama, dan tambahkan pekerja dengan kategori Kepala Tukang (K), Tukang (T), atau Pekerja (P) beserta upah hariannya.',
+        title: '3. Rekap Belanja LPJ — Ubah Nama Belanja & Ubah Harga Massal',
+        desc: 'Pada tab "Rekap Belanja (Laporan LPJ)", gunakan tombol "Ubah Nama" untuk menyamakan salah tulis nama barang di semua buku/kwitansi, tombol "Ubah Harga" untuk menyesuaikan harga satuan massal, atau tombol "+ Katalog" untuk menyimpan barang nota ke Katalog.',
       },
       {
-        title: '4. Cetak Daftar Hadir & Tanda Terima Upah',
-        desc: 'Total upah dihitung otomatis (Jumlah Hari × Upah Harian) lengkap dengan kolom paraf pekerja dan pengesahan Kepala Sekolah & Bendahara.',
+        title: '4. Daftar Tukang di Sidebar Kiri & Absensi Upah Harian',
+        desc: 'Klik menu "Daftar Tukang" di navigasi sebelah kiri tepat di bawah Daftar Barang/Belanja untuk mengisi absensi harian (1/0), mengatur hari libur bersama, serta mencetak tanda terima upah tukang.',
       },
     ],
     features: [
       {
-        name: 'Agregasi Bahan Otomatis + Edit Harga Tepat 1 Bahan',
-        detail: 'Mempercepat koreksi harga satuan material secara presisi: pencocokan nama bahan dan satuannya bersifat persis (exact match), sehingga bahan bernama mirip atau pendek (misal T, L, dan Lata 5x5) tetap terpisah dan tidak ikut berubah harga.',
+        name: 'Katalog Harga & Satuan Lengkap (Tidak Mencemari Total LPJ)',
+        detail: 'Memuat 125+ daftar barang bangunan, instalasi, dan perlengkapan kerja yang bebas diedit dan ditambah, serta hanya digunakan untuk auto-isi saat input kwitansi tanpa ikut dijumlahkan ke Total Belanja Bahan sebelum benar-benar dibeli.',
       },
       {
-        name: 'Multi-Bangunan & Periode 2-Mingguan DAK 2026',
-        detail: 'Mendukung banyak unit bangunan sekolah dengan periode kerja berurutan dan penyortiran hierarki peran tukang.',
+        name: 'Ubah Nama Belanja & Ubah Harga Presisi (Exact Match)',
+        detail: 'Memperbaiki salah ketik nama belanja atau menyesuaikan harga satuan pada satu bulan maupun seluruh transaksi sekaligus tanpa mencampur bahan pendek seperti T, L, dan Lata 5x5.',
       },
       {
-        name: 'Rekap Global Nama Pekerja',
-        detail: 'Mengubah nama, upah, atau asal desa pekerja sekaligus di semua minggu/periode tanpa mengetik ulang satu per satu.',
+        name: 'Navigasi Daftar Tukang Tersendiri di Sidebar Kiri',
+        detail: 'Daftar Tukang tampil langsung di menu sidebar kiri tepat di bawah Daftar Barang/Belanja sehingga perpindahan antar halaman lebih cepat dan ringkas.',
       },
     ],
     tips: [
-      'Gunakan fitur "Tambah Bangunan" bila sekolah Anda mengerjakan lebih dari satu ruang/gedung agar daftar hadir upah tukang terpisah rapi per bangunan.',
-      'Saat memakai "Ubah Harga" di Daftar Bahan, pastikan hanya bahan yang ingin diubah yang tampil di kotak Pratinjau — aplikasi memisahkan tiap nama bahan & satuan secara persis.',
+      'Ubah terlebih dahulu harga di Katalog Harga & Satuan agar sesuai harga toko setempat sebelum mulai banyak menginput kwitansi belanja.',
+      'Jika ada dua item di Daftar Bahan yang sebenarnya barang sama namun berbeda ejaan, klik "Ubah Nama" pada item yang salah ketik dan samakan namanya — di mode Agregasi Total keduanya otomatis tergabung.',
     ],
-    actionLabel: 'Buka Daftar Barang & Tukang',
+    actionLabel: 'Buka Daftar Barang & Belanja',
     targetTab: 'daftar-barang',
-    keywords: ['barang', 'bahan', 'material', 'ubah harga', 'tukang', 'upah', 'absen', 'absensi', 'bangunan', 'daftar barang'],
+    keywords: ['barang', 'bahan', 'material', 'katalog', 'harga standar', 'satuan', 'auto isi', 'ubah nama', 'ubah harga', 'tukang', 'upah', 'absen', 'absensi', 'bangunan', 'daftar barang', 'daftar tukang'],
   },
   {
     id: 'pengaturan-kop',
