@@ -223,7 +223,7 @@ const GUIDE_SECTIONS: GuideSection[] = [
     subtitle: 'Buku Pembantu Kas Tunai & Rincian Sub-Item Nota',
     icon: Banknote,
     summary:
-      'Mencatat pergerakan uang tunai di tangan Bendahara, mulai dari uang masuk hasil Tarik Tunai dari bank (CEK/SP2D), pembayaran belanja tunai (KW/NT), upah tukang, hingga pungutan dan setoran pajak tunai.',
+      'Mencatat pergerakan uang tunai di tangan Bendahara, mulai dari uang masuk hasil Tarik Tunai dari bank (CEK/SP2D), pembayaran belanja tunai (KW), upah tukang, hingga pungutan dan setoran pajak tunai.',
     steps: [
       {
         title: '1. Catat Penarikan Tunai dari Bank Terlebih Dahulu',

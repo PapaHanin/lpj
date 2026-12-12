@@ -662,8 +662,7 @@ export const TransactionModal: React.FC = () => {
         nextAutoNo = 'BKT-001';
       } else if (
         smartManualMeta.suggestedPrefix === 'TF' ||
-        smartManualMeta.suggestedPrefix === 'SPL' ||
-        smartManualMeta.suggestedPrefix === 'NT'
+        smartManualMeta.suggestedPrefix === 'SPL'
       ) {
         nextAutoNo = getNextDinasBuktiNumber(
           smartManualMeta.suggestedPrefix,
@@ -2545,7 +2544,7 @@ export const TransactionModal: React.FC = () => {
                     <div>
                       <div className="flex items-center justify-between mb-1.5">
                         <label className="block text-xs font-black text-purple-950 uppercase tracking-wide">
-                          Nomor Bukti (KWITANSI / SP2D / NT)
+                          Nomor Bukti (KW / CEK / TF / SPL)
                         </label>
                         <div className="flex items-center gap-2.5">
                           <button
@@ -2594,7 +2593,7 @@ export const TransactionModal: React.FC = () => {
                               setBkuSuggestionNotice(null);
                             }
                           }}
-                          placeholder="Contoh: KW-001, NT-08-001, SP2D-001"
+                          placeholder="Contoh: KW-11-001, CEK-11-001, TF-11-001"
                           className="w-full text-sm font-black text-slate-950 bg-white border-2 border-purple-900/40 rounded-xl px-3 py-2 font-mono focus:border-amber-500 focus:outline-hidden"
                         />
                         <button

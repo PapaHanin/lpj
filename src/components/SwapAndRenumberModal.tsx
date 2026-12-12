@@ -394,7 +394,7 @@ export const SwapAndRenumberModal: React.FC = () => {
       showToast({
         type: 'success',
         title: 'Nomor Bukti Diurutkan Sesuai Juknis',
-        message: `${juknisPlan.txItems.length} transaksi (${juknisPlan.linkedPungutanCount} pungutan pajak selaras) & ${juknisPlan.taxSetorItems.length} setoran pajak diurutkan sesuai format TF/CEK/KW/NT/SPL/BPN/BPD. Gunakan Restore jika ingin membatalkan.`,
+        message: `${juknisPlan.txItems.length} transaksi (${juknisPlan.linkedPungutanCount} pungutan pajak selaras) & ${juknisPlan.taxSetorItems.length} setoran pajak diurutkan sesuai format TF/CEK/KW/SPL/BPN/BPD. Gunakan Restore jika ingin membatalkan.`,
       });
     } else {
       renumberBku({
@@ -426,7 +426,7 @@ export const SwapAndRenumberModal: React.FC = () => {
       type: 'info',
       title: 'Mode Juknis Lintas Bulan Aktif',
       message:
-        'Siap mengurutkan seluruh transaksi & setor pajak dari bulan awal hingga akhir sesuai kode Juknis (TF, CEK, KW, NT, SPL, BPN, BPD).',
+        'Siap mengurutkan seluruh transaksi & setor pajak dari bulan awal hingga akhir sesuai kode Juknis (TF, CEK, KW, SPL, BPN, BPD).',
     });
   };
 
@@ -609,7 +609,7 @@ export const SwapAndRenumberModal: React.FC = () => {
                         setNewBkuInput(e.target.value);
                         setSuggestionNote(null);
                       }}
-                      placeholder="Contoh: KW-11-005 atau NT-11-002"
+                      placeholder="Contoh: KW-11-005 atau CEK-11-001"
                       className="w-full text-xs sm:text-sm font-black font-mono border-2 border-purple-900/40 rounded-lg p-2.5 bg-white text-black focus:ring-2 focus:ring-amber-400 focus:border-amber-500"
                     />
                   </div>
@@ -906,7 +906,7 @@ export const SwapAndRenumberModal: React.FC = () => {
                 <div>
                   <div className="font-black text-amber-300 text-xs flex items-center gap-1.5">
                     <Sparkles className="w-3.5 h-3.5" />
-                    <span>Mode Resmi Juknis Dinas: TF / CEK / KW / NT / SPL / BPN / BPD</span>
+                    <span>Mode Resmi Juknis Dinas: TF / CEK / KW / SPL / BPN / BPD</span>
                   </div>
                   <p className="text-[11px] text-purple-200 mt-0.5">
                     Otomatis memberi nomor bukti sesuai kategori Juknis per bulan (bukan BKU semua), sekaligus menyelaraskan pungutan &amp; setoran pajak.
@@ -943,7 +943,7 @@ export const SwapAndRenumberModal: React.FC = () => {
                     )}
                   </div>
                   <p className="text-[11px] text-slate-600 mt-1">
-                    KW / NT / SPL / TF / CEK-[MM]-[NNN] &amp; Setor Pajak BPN / BPD-[MM]-[NNN]
+                    KW / SPL / TF / CEK-[MM]-[NNN] &amp; Setor Pajak BPN / BPD-[MM]-[NNN]
                   </p>
                 </button>
 
@@ -1036,7 +1036,7 @@ export const SwapAndRenumberModal: React.FC = () => {
                     </div>
                     {juknisPlan.linkedPungutanCount > 0 && (
                       <span className="text-[11px] font-semibold text-purple-900">
-                        + {juknisPlan.linkedPungutanCount} baris pungutan pajak ikut kode KW/NT induknya
+                        + {juknisPlan.linkedPungutanCount} baris pungutan pajak ikut kode KW induknya
                       </span>
                     )}
                   </div>
@@ -1056,7 +1056,7 @@ export const SwapAndRenumberModal: React.FC = () => {
                         placeholder="KW-"
                         className="w-full text-xs sm:text-sm font-mono border border-slate-300 rounded-lg p-2 bg-white text-black focus:ring-2 focus:ring-purple-600"
                       />
-                      <span className="text-[10px] text-slate-500">Contoh: "KW-" atau "NT-"</span>
+                      <span className="text-[10px] text-slate-500">Contoh: "KW-" atau "SPL-"</span>
                     </div>
 
                     <div>
@@ -1167,7 +1167,7 @@ export const SwapAndRenumberModal: React.FC = () => {
                                   ? 'bg-emerald-100 text-emerald-900'
                                   : item.prefix === 'KW'
                                     ? 'bg-purple-100 text-purple-900'
-                                    : item.prefix === 'NT'
+                                    : item.prefix === 'SPL'
                                       ? 'bg-amber-100 text-amber-900'
                                       : 'bg-sky-100 text-sky-900'
                               }`}

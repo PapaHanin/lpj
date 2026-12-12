@@ -21,7 +21,7 @@ import {
   isPasirOrBatuItem,
 } from './pajakUtils';
 
-export type DinasBuktiPrefix = 'TF' | 'CEK' | 'BKT' | 'KW' | 'NT' | 'SPL' | 'BPN' | 'BPD';
+export type DinasBuktiPrefix = 'TF' | 'CEK' | 'BKT' | 'KW' | 'SPL' | 'BPN' | 'BPD';
 
 export interface DinasTemplateDefinition {
   id: DinasTemplateKategori;
@@ -97,13 +97,13 @@ export const DINAS_TEMPLATES: DinasTemplateDefinition[] = [
   },
   {
     id: 'nota_kecil',
-    label: 'Nota Belanja Kecil (< Rp2 Jt)',
-    shortLabel: 'Nota < 2Jt (NT)',
-    prefix: 'NT',
+    label: 'Belanja Kecil (< Rp2 Jt) Bebas Pajak',
+    shortLabel: 'Belanja < 2Jt (KW)',
+    prefix: 'KW',
     defaultMetode: 'TUNAI',
     defaultJenis: 'PENGELUARAN',
     badge: 'Bebas PPN/PPh 22',
-    description: 'Kode NT & akhiran "(DPP di bawah Rp2.000.000, tidak dipungut PPN/PPh 22)".',
+    description: 'Kode KW & akhiran "(DPP di bawah Rp2.000.000, tidak dipungut PPN/PPh 22)".',
   },
   {
     id: 'tarik_tunai',
@@ -154,7 +154,7 @@ function getMonthTwoDigitAndYearTwoDigit(tanggal: string): { mm: string; yy: str
 
 /**
  * Menghasilkan nomor bukti otomatis format Dinas: [PREFIX]-[MM]-[NNN]
- * Contoh: KW-07-001, TF-07-001, CEK-07-001, SPL-07-001, NT-07-001, BPN-07-001, BPD-07-001
+ * Contoh: KW-07-001, TF-07-001, CEK-07-001, SPL-07-001, BPN-07-001, BPD-07-001
  */
 export function getNextDinasBuktiNumber(
   prefix: DinasBuktiPrefix,
@@ -455,7 +455,7 @@ export function buildDinasTemplateOutput(
       return {
         uraian: `${ntPrefix}${ntTokoSuffix} (DPP di bawah Rp2.000.000, tidak dipungut PPN/PPh 22)`,
         nomorBukti:
-          input.nomorBukti || getNextDinasBuktiNumber('NT', tglFull, transactions, pajakRows),
+          input.nomorBukti || getNextDinasBuktiNumber('KW', tglFull, transactions, pajakRows),
         metode: metodeSumber,
         jenis: 'PENGELUARAN',
         jenisBiaya: 'Operasional',
@@ -1724,7 +1724,7 @@ export function inferSmartManualMeta(params: {
   categoryKind: SmartManualCategoryKind;
   reasonLabel: string;
   taxableNominal: number;
-  suggestedPrefix: 'KW' | 'NT' | 'SPL' | 'TF' | 'SP2D' | 'BKT';
+  suggestedPrefix: 'KW' | 'SPL' | 'TF' | 'SP2D' | 'BKT';
 } {
   const { uraian, nominal, metode, jenis, subItems } = params;
   const uLower = (uraian || '').toLowerCase();
@@ -1751,10 +1751,8 @@ export function inferSmartManualMeta(params: {
     suggestedJenisBiaya = 'Operasional';
   }
 
-  // 2. Prefix nomor bukti otomatis
-  const isJasaOrHonorKw =
-    honorProfile.matched || /\b(?:perencana|pengawas|konsultan|upah|tukang|sewa|borongan)\b/i.test(uLower);
-  let suggestedPrefix: 'KW' | 'NT' | 'SPL' | 'TF' | 'SP2D' | 'BKT' = 'KW';
+  // 2. Prefix nomor bukti otomatis (semua belanja kecil maupun besar memakai KW kecuali SIPLah/Tarik Tunai/Penerimaan)
+  let suggestedPrefix: 'KW' | 'SPL' | 'TF' | 'SP2D' | 'BKT' = 'KW';
   if (metode === 'TARIK_TUNAI') {
     suggestedPrefix = 'SP2D';
   } else if (metode === 'BANK' && jenis === 'PENERIMAAN') {
@@ -1763,8 +1761,6 @@ export function inferSmartManualMeta(params: {
     suggestedPrefix = 'BKT';
   } else if (uLower.includes('siplah')) {
     suggestedPrefix = 'SPL';
-  } else if (nominal > 0 && nominal <= 2_000_000 && !isJasaOrHonorKw) {
-    suggestedPrefix = 'NT';
   }
 
   if (jenis !== 'PENGELUARAN' || metode === 'TARIK_TUNAI') {
@@ -2477,7 +2473,7 @@ export const STANDARD_URAIAN_PRESETS: UraianPresetOption[] = [
   { label: 'Pengembalian Sisa Dana ke Kas Negara / Daerah', kategori: 'Pengembalian', source: 'template' },
 ];
 
-export type JuknisTxPrefix = 'TF' | 'CEK' | 'BKT' | 'SPL' | 'KW' | 'NT';
+export type JuknisTxPrefix = 'TF' | 'CEK' | 'BKT' | 'SPL' | 'KW';
 
 export function getMonthKeyFromTanggal(tanggal?: string): string {
   const my = extractMonthAndYear(tanggal || '');
@@ -2494,12 +2490,11 @@ export function getMonthKeyFromTanggal(tanggal?: string): string {
  * - TF  : Penerimaan Dana Bantuan via Bank
  * - BKT : Penerimaan Kas Tunai
  * - SPL : Belanja via SIPLah
- * - KW  : Kwitansi Belanja Material (> 2Jt / berpajak), Konsumsi PBJT, Jasa/Sewa/Honor/Upah
- * - NT  : Nota Belanja Kecil (<= Rp2.000.000 & bebas pungut pajak)
+ * - KW  : Semua Belanja/Pengeluaran (kecil maupun besar, material, konsumsi, jasa, sewa, honor, upah)
  */
 export function resolveJuknisBuktiPrefixForTx(
   tx: Transaction,
-  hasLinkedTax: boolean = false
+  _hasLinkedTax: boolean = false
 ): JuknisTxPrefix {
   if (isTarikTunaiOrSp2d(tx) || tx.templateKategori === 'tarik_tunai') {
     return 'CEK';
@@ -2516,50 +2511,7 @@ export function resolveJuknisBuktiPrefixForTx(
     return 'SPL';
   }
 
-  if (tx.templateKategori === 'nota_kecil') {
-    return 'NT';
-  }
-
-  if (
-    tx.templateKategori === 'belanja_material_pajak' ||
-    tx.templateKategori === 'konsumsi_rapat' ||
-    tx.templateKategori === 'jasa_perencana' ||
-    tx.templateKategori === 'upah_tukang_periode' ||
-    tx.templateKategori === 'upah_harian'
-  ) {
-    return 'KW';
-  }
-
-  if (hasLinkedTax) {
-    return 'KW';
-  }
-
-  const nominal = tx.pengeluaran || tx.penerimaan || 0;
-  const meta = inferSmartManualMeta({
-    uraian: tx.uraian || '',
-    nominal,
-    metode: tx.metode,
-    jenis: tx.jenis,
-    subItems: tx.subItems,
-  });
-
-  if (meta.categoryKind === 'SIPLAH') return 'SPL';
-  if (
-    meta.categoryKind === 'KONSUMSI_PBJT' ||
-    meta.categoryKind === 'JASA_PPH4' ||
-    meta.categoryKind === 'SEWA_PPH23' ||
-    meta.categoryKind === 'BORONGAN_PPH4' ||
-    meta.categoryKind === 'HONOR_PPH21' ||
-    meta.categoryKind === 'HONOR_BEBAS' ||
-    meta.categoryKind === 'UPAH' ||
-    meta.categoryKind === 'MATERIAL_PPN'
-  ) {
-    return 'KW';
-  }
-
-  if (nominal > 2_000_000) return 'KW';
-  if (meta.suggestedPrefix === 'KW') return 'KW';
-  return 'NT';
+  return 'KW';
 }
 
 export interface JuknisRenumberTxItem {
