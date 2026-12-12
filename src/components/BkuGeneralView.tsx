@@ -2,13 +2,11 @@ import React, { useMemo, useState } from 'react';
 import {
   Printer,
   FileSpreadsheet,
-  PlusCircle,
   Pencil,
   Trash2,
   Receipt,
-  Calendar,
-  Hash,
   Eye,
+  EyeOff,
   Sparkles,
   RotateCcw,
   RotateCw,
@@ -17,6 +15,9 @@ import {
   X,
   CheckCircle2,
   AlertTriangle,
+  PlusCircle,
+  Calendar,
+  Hash,
 } from 'lucide-react';
 import { useLpjStore } from '../store/lpjStore';
 import { buildMonthlyDinasBooks } from '../utils/dinasBooksBuilder';
@@ -34,11 +35,11 @@ export const BkuGeneralView: React.FC = () => {
     transactions,
     pajakRows,
     openTransactionModal,
+    openProfileModal,
     openNotaModal,
     deleteTransaction,
     setSelectedTransactionForKwitansi,
     setActiveTab,
-    openProfileModal,
     openSwapRenumberModal,
     openRapikanModal,
     undoLastStep,
@@ -54,6 +55,7 @@ export const BkuGeneralView: React.FC = () => {
   const [selectedTxIds, setSelectedTxIds] = useState<string[]>([]);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [isAuditModalOpen, setIsAuditModalOpen] = useState<boolean>(false);
+  const [showHeaderPanel, setShowHeaderPanel] = useState<boolean>(true);
 
   // Mesin Akuntansi Terpadu Format Dinas 2026 (Sinkron 4 Buku, Perbedaan = Rp 0)
   const monthlyDinasBooks = useMemo(
@@ -104,179 +106,212 @@ export const BkuGeneralView: React.FC = () => {
   return (
     <div className="space-y-6 pb-16">
       {/* Top Action Ribbon - Hidden in Print */}
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-[#1b324d] p-4 rounded-2xl border border-sky-400/30 text-white shadow-lg print:hidden">
-        <div>
-          <h2 className="text-base font-bold text-white flex items-center gap-2">
-            <span className="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse"></span>
+      {!showHeaderPanel ? (
+        <div className="flex items-center justify-between bg-[#1b324d] px-4 py-2.5 rounded-2xl border border-sky-400/30 text-white shadow-md print:hidden">
+          <h2 className="text-sm font-bold text-white flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-amber-400"></span>
             Buku Kas Umum (BKU) — Format Dinas 2026
           </h2>
-          <p className="text-xs text-sky-200/90 mt-0.5">
-            Sinkron otomatis 4 buku (BKU Umum, Buku Bank, Kas Tunai &amp; Pajak) lengkap dengan Tutup Buku &amp; Rekapitulasi Pajak (Perbedaan = Rp 0).
-          </p>
+          <button
+            type="button"
+            onClick={() => setShowHeaderPanel(true)}
+            className="p-2 rounded-xl bg-sky-900/80 hover:bg-sky-800 text-amber-300 border border-sky-400/30 transition active:scale-95 cursor-pointer"
+            title="Tampilkan panel kontrol"
+            aria-label="Tampilkan panel kontrol"
+          >
+            <Eye className="w-4 h-4" />
+          </button>
         </div>
+      ) : (
+        <div className="bg-[#1b324d] p-4 rounded-2xl border border-sky-400/30 text-white shadow-lg space-y-3 print:hidden">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-base font-bold text-white flex items-center gap-2">
+                  <span className="w-2.5 h-2.5 rounded-full bg-amber-400"></span>
+                  <span>Buku Kas Umum (BKU) — Format Dinas 2026</span>
+                </h2>
+                <span className="bg-amber-400 text-sky-950 text-[11px] font-black px-2 py-0.5 rounded-md shadow-xs">
+                  Sinkron 4 Buku • Perbedaan = Rp 0
+                </span>
+              </div>
+              <p className="text-xs text-sky-100/85 mt-1">
+                Mencatat seluruh mutasi penerimaan dan pengeluaran kas sekolah secara kronologis per bulan, lengkap dengan Pemeriksa LPJ &amp; Penutupan Kas Bulanan.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowHeaderPanel(false)}
+              className="p-2 rounded-xl bg-sky-900/80 hover:bg-sky-800 text-amber-300 border border-sky-400/30 transition active:scale-95 cursor-pointer shrink-0"
+              title="Sembunyikan panel kontrol"
+              aria-label="Sembunyikan panel kontrol"
+            >
+              <EyeOff className="w-4 h-4" />
+            </button>
+          </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {monthlyDinasBooks.length > 1 && (
-            <div className="flex items-center gap-1 bg-[#102236] p-1 rounded-xl border border-sky-400/30">
-              <button
-                onClick={() => setSelectedMonthKey('ALL')}
-                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                  selectedMonthKey === 'ALL'
-                    ? 'bg-amber-400 text-sky-950 shadow-sm'
-                    : 'text-sky-200 hover:bg-sky-800'
-                }`}
-              >
-                Semua Bulan ({monthlyDinasBooks.length})
-              </button>
-              {monthlyDinasBooks.map((g) => (
+          <div className="flex flex-wrap items-center gap-2">
+            {monthlyDinasBooks.length > 1 && (
+              <div className="flex items-center gap-1 bg-[#102236] p-1 rounded-xl border border-sky-400/30 flex-wrap">
                 <button
-                  key={g.monthKey}
-                  onClick={() => setSelectedMonthKey(g.monthKey)}
+                  onClick={() => setSelectedMonthKey('ALL')}
                   className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                    selectedMonthKey === g.monthKey
+                    selectedMonthKey === 'ALL'
                       ? 'bg-amber-400 text-sky-950 shadow-sm'
                       : 'text-sky-200 hover:bg-sky-800'
                   }`}
                 >
-                  {g.label}
+                  Semua Bulan ({monthlyDinasBooks.length})
                 </button>
-              ))}
-            </div>
-          )}
-
-          {/* Kolom Pencarian BKU */}
-          <BkuSearchBar
-            searchQuery={searchQuery}
-            setSearchQuery={setSearchQuery}
-            totalMatches={totalMatches}
-            onClear={() => setSearchQuery('')}
-            placeholder="Cari transaksi BKU (uraian, no bukti, nominal)..."
-          />
-
-          <button
-            onClick={openProfileModal}
-            className="flex items-center space-x-1 bg-sky-900/80 hover:bg-sky-800 text-amber-300 border border-sky-400/30 text-xs font-bold px-3 py-2 rounded-xl transition active:scale-95 cursor-pointer"
-            title="Ganti Profil & Pejabat Penandatangan / Pengaturan Kop"
-          >
-            <Calendar className="w-4 h-4 text-amber-400" />
-            <span>Pengaturan Kop</span>
-          </button>
-
-          <button
-            onClick={() => setIsAuditModalOpen(true)}
-            className={`flex items-center space-x-1.5 text-xs font-black px-3 py-2 rounded-xl transition active:scale-95 cursor-pointer border shadow-md ${
-              totalAuditFindings > 0
-                ? 'bg-rose-600/95 hover:bg-rose-500 text-white border-rose-300'
-                : 'bg-emerald-700/90 hover:bg-emerald-600 text-emerald-50 border-emerald-400/60'
-            }`}
-            title="Periksa selisih pajak, tanggal setor vs pungutan, urutan nomor bukti, dan tanggal di luar periode"
-          >
-            {totalAuditFindings > 0 ? (
-              <ShieldAlert className="w-4 h-4 text-amber-300" />
-            ) : (
-              <ShieldCheck className="w-4 h-4 text-emerald-300" />
+                {monthlyDinasBooks.map((g) => (
+                  <button
+                    key={g.monthKey}
+                    onClick={() => setSelectedMonthKey(g.monthKey)}
+                    className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                      selectedMonthKey === g.monthKey
+                        ? 'bg-amber-400 text-sky-950 shadow-sm'
+                        : 'text-sky-200 hover:bg-sky-800'
+                    }`}
+                  >
+                    {g.label}
+                  </button>
+                ))}
+              </div>
             )}
-            <span>
-              {totalAuditFindings > 0
-                ? `Pemeriksa LPJ (${totalAuditFindings})`
-                : 'Pemeriksa LPJ: Aman'}
-            </span>
-          </button>
 
-          <button
-            onClick={toggleTampilkanTarikTunaiDiBku}
-            className={`flex items-center space-x-1.5 text-xs font-bold px-3 py-2 rounded-xl transition active:scale-95 cursor-pointer border ${
-              profile.tampilkanTarikTunaiDiBku === true
-                ? 'bg-emerald-600/90 hover:bg-emerald-600 text-white border-emerald-400 shadow-md'
-                : 'bg-sky-950/80 hover:bg-sky-900 text-sky-200 border-sky-700/60'
-            }`}
-            title="Klik untuk Mengaktifkan / Menonaktifkan Transaksi Tarik Tunai (CEK) di BKU Umum"
-          >
-            <span
-              className={`w-2 h-2 rounded-full ${
-                profile.tampilkanTarikTunaiDiBku === true
-                  ? 'bg-amber-300 animate-pulse'
-                  : 'bg-sky-400'
-              }`}
+            <BkuSearchBar
+              searchQuery={searchQuery}
+              setSearchQuery={setSearchQuery}
+              totalMatches={totalMatches}
+              onClear={() => setSearchQuery('')}
+              placeholder="Cari transaksi BKU..."
             />
-            <span>
-              Tarik Tunai: {profile.tampilkanTarikTunaiDiBku === true ? 'AKTIF' : 'NON-AKTIF'}
-            </span>
-          </button>
 
-          <button
-            onClick={() => openSwapRenumberModal(undefined, undefined, 'shift')}
-            className="flex items-center space-x-1.5 bg-amber-400 hover:bg-amber-300 text-sky-950 text-xs font-black px-3.5 py-2 rounded-xl shadow-md transition active:scale-95 cursor-pointer"
-            title="Ganti nomor bukti, sisipkan kuitansi terlewat, atau tukar nomor otomatis"
-          >
-            <Hash className="w-4 h-4 text-sky-900" />
-            <span>Ganti &amp; Urutkan</span>
-          </button>
-
-          <button
-            onClick={openRapikanModal}
-            className="flex items-center space-x-1.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black px-3.5 py-2 rounded-xl shadow-md transition active:scale-95 cursor-pointer"
-            title="Rapikan uraian & nama toko ratusan transaksi lama sekaligus ke Format Dinas 2026"
-          >
-            <Sparkles className="w-4 h-4 text-slate-950" />
-            <span>Rapikan Format Dinas</span>
-          </button>
-
-          <button
-            onClick={() => undoLastStep()}
-            className={`flex items-center space-x-1.5 text-xs font-black px-3.5 py-2 rounded-xl shadow-md transition active:scale-95 cursor-pointer ${
-              undoSnapshots && undoSnapshots.length > 0
-                ? 'bg-sky-400 hover:bg-sky-300 text-slate-950'
-                : 'bg-sky-900/60 hover:bg-sky-800/80 text-sky-200 border border-sky-700/70'
-            }`}
-            title={
-              undoSnapshots && undoSnapshots.length > 0
-                ? `Undo / Kembali ke: ${undoSnapshots[0].label}`
-                : 'Undo / Kembali ke kegiatan sebelumnya'
-            }
-          >
-            <RotateCcw className="w-4 h-4" />
-            <span>
-              Restore{undoSnapshots && undoSnapshots.length > 0 ? ` (${undoSnapshots.length})` : ''}
-            </span>
-          </button>
-
-          {redoSnapshots && redoSnapshots.length > 0 && (
             <button
-              onClick={() => redoLastStep()}
-              className="flex items-center space-x-1 bg-indigo-400 hover:bg-indigo-300 text-slate-950 text-xs font-black px-3 py-2 rounded-xl shadow-md transition active:scale-95 cursor-pointer"
-              title={`Maju / Redo (${redoSnapshots.length} langkah)`}
+              onClick={() => setIsAuditModalOpen(true)}
+              className={`flex items-center space-x-1.5 text-xs font-black px-3 py-2 rounded-xl transition active:scale-95 cursor-pointer border shadow-md ${
+                totalAuditFindings > 0
+                  ? 'bg-rose-600/95 hover:bg-rose-500 text-white border-rose-300'
+                  : 'bg-emerald-700/90 hover:bg-emerald-600 text-emerald-50 border-emerald-400/60'
+              }`}
+              title="Periksa selisih pajak, tanggal setor, dan urutan nomor bukti"
             >
-              <RotateCw className="w-4 h-4" />
-              <span>Redo ({redoSnapshots.length})</span>
+              {totalAuditFindings > 0 ? (
+                <ShieldAlert className="w-4 h-4 text-amber-300" />
+              ) : (
+                <ShieldCheck className="w-4 h-4 text-emerald-300" />
+              )}
+              <span>
+                {totalAuditFindings > 0
+                  ? `Pemeriksa LPJ (${totalAuditFindings})`
+                  : 'Pemeriksa LPJ: Aman'}
+              </span>
             </button>
-          )}
 
-          <button
-            onClick={() => openTransactionModal()}
-            className="flex items-center space-x-1.5 bg-gradient-to-r from-amber-400 to-yellow-400 hover:from-amber-300 hover:to-yellow-300 text-sky-950 text-xs font-black px-3.5 py-2 rounded-xl shadow-md transition active:scale-95 cursor-pointer"
-          >
-            <PlusCircle className="w-4 h-4" />
-            <span>+ Transaksi (Template Dinas)</span>
-          </button>
+            <button
+              onClick={toggleTampilkanTarikTunaiDiBku}
+              className={`flex items-center space-x-1.5 text-xs font-bold px-3 py-2 rounded-xl transition active:scale-95 cursor-pointer border ${
+                profile.tampilkanTarikTunaiDiBku === true
+                  ? 'bg-emerald-600/90 hover:bg-emerald-600 text-white border-emerald-400 shadow-md'
+                  : 'bg-sky-950/80 hover:bg-sky-900 text-sky-200 border-sky-700/60'
+              }`}
+              title="Tampilkan / Sembunyikan Tarik Tunai (CEK) di BKU Umum"
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  profile.tampilkanTarikTunaiDiBku === true
+                    ? 'bg-amber-300'
+                    : 'bg-sky-400'
+                }`}
+              />
+              <span>
+                Tarik Tunai: {profile.tampilkanTarikTunaiDiBku === true ? 'AKTIF' : 'NON-AKTIF'}
+              </span>
+            </button>
 
-          <button
-            onClick={() => exportLpjToExcel(profile, transactions)}
-            className="flex items-center space-x-1.5 bg-sky-900/80 hover:bg-sky-800 text-amber-300 border border-sky-400/30 text-xs font-bold px-3 py-2 rounded-xl transition active:scale-95 cursor-pointer"
-          >
-            <FileSpreadsheet className="w-4 h-4 text-amber-400" />
-            <span>Export Excel</span>
-          </button>
+            <button
+              onClick={openProfileModal}
+              className="flex items-center space-x-1.5 bg-sky-900/80 hover:bg-sky-800 text-amber-300 border border-sky-400/30 text-xs font-bold px-3 py-2 rounded-xl transition active:scale-95 cursor-pointer"
+              title="Pengaturan Kop Sekolah, Pejabat & Bulan Laporan"
+            >
+              <Calendar className="w-4 h-4 text-amber-400" />
+              <span>Pengaturan Kop</span>
+            </button>
 
-          <button
-            onClick={handlePrint}
-            className="flex items-center space-x-1.5 bg-sky-900/80 hover:bg-sky-800 text-sky-200 border border-sky-700 text-xs font-medium px-3 py-2 rounded-xl transition active:scale-95 cursor-pointer"
-          >
-            <Printer className="w-4 h-4 text-sky-400" />
-            <span>Cetak BKU</span>
-          </button>
+            <button
+              onClick={() => openSwapRenumberModal()}
+              className="flex items-center space-x-1.5 bg-amber-400 hover:bg-amber-300 text-sky-950 text-xs font-black px-3 py-2 rounded-xl shadow-md transition active:scale-95 cursor-pointer"
+              title="Tukar Nomor Bukti, Sisipkan & Urutkan Kuitansi"
+            >
+              <Hash className="w-4 h-4 text-sky-950" />
+              <span>Ganti &amp; Urutkan</span>
+            </button>
+
+            <button
+              onClick={openRapikanModal}
+              className="flex items-center space-x-1.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black px-3 py-2 rounded-xl shadow-md transition active:scale-95 cursor-pointer"
+              title="Rapikan uraian & nama toko ke Format Dinas 2026"
+            >
+              <Sparkles className="w-4 h-4 text-slate-950" />
+              <span>Rapikan Format Dinas</span>
+            </button>
+
+            <button
+              onClick={() => undoLastStep()}
+              className={`flex items-center space-x-1.5 text-xs font-black px-3 py-2 rounded-xl shadow-md transition active:scale-95 cursor-pointer ${
+                undoSnapshots && undoSnapshots.length > 0
+                  ? 'bg-sky-400 hover:bg-sky-300 text-slate-950'
+                  : 'bg-sky-900/60 hover:bg-sky-800/80 text-sky-200 border border-sky-700/70'
+              }`}
+              title={
+                undoSnapshots && undoSnapshots.length > 0
+                  ? `Undo / Kembali ke: ${undoSnapshots[0].label}`
+                  : 'Undo / Kembali ke kegiatan sebelumnya'
+              }
+            >
+              <RotateCcw className="w-4 h-4" />
+              <span>
+                Restore{undoSnapshots && undoSnapshots.length > 0 ? ` (${undoSnapshots.length})` : ''}
+              </span>
+            </button>
+
+            {redoSnapshots && redoSnapshots.length > 0 && (
+              <button
+                onClick={() => redoLastStep()}
+                className="flex items-center space-x-1 bg-indigo-400 hover:bg-indigo-300 text-slate-950 text-xs font-black px-3 py-2 rounded-xl shadow-md transition active:scale-95 cursor-pointer"
+                title={`Maju / Redo (${redoSnapshots.length} langkah)`}
+              >
+                <RotateCw className="w-4 h-4" />
+                <span>Redo ({redoSnapshots.length})</span>
+              </button>
+            )}
+
+            <button
+              onClick={() => openTransactionModal()}
+              className="flex items-center space-x-1.5 bg-gradient-to-r from-amber-400 to-yellow-400 hover:from-amber-300 hover:to-yellow-300 text-sky-950 text-xs font-black px-3.5 py-2 rounded-xl shadow-md transition active:scale-95 cursor-pointer"
+            >
+              <PlusCircle className="w-4 h-4 text-sky-950" />
+              <span>+ Input Transaksi</span>
+            </button>
+
+            <button
+              onClick={() => exportLpjToExcel(profile, transactions)}
+              className="flex items-center space-x-1.5 bg-sky-900/80 hover:bg-sky-800 text-amber-300 border border-sky-400/30 text-xs font-bold px-3 py-2 rounded-xl transition active:scale-95 cursor-pointer"
+            >
+              <FileSpreadsheet className="w-4 h-4 text-amber-400" />
+              <span>Export Excel</span>
+            </button>
+
+            <button
+              onClick={handlePrint}
+              className="flex items-center space-x-1.5 bg-gradient-to-r from-amber-400 to-yellow-400 hover:from-amber-300 hover:to-yellow-300 text-sky-950 text-xs font-black px-3.5 py-2 rounded-xl shadow-md transition active:scale-95 cursor-pointer"
+            >
+              <Printer className="w-4 h-4 text-sky-950" />
+              <span>Cetak BKU</span>
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Banner Filter Pencarian Aktif */}
       <SearchActiveBanner

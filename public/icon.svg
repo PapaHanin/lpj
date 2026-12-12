@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#310b52" />
+      <stop offset="55%" stop-color="#1e0730" />
+      <stop offset="100%" stop-color="#12031e" />
+    </linearGradient>
+    <linearGradient id="goldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fde047" />
+      <stop offset="50%" stop-color="#fbbf24" />
+      <stop offset="100%" stop-color="#f59e0b" />
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded App Tile Background -->
+  <rect x="0" y="0" width="512" height="512" rx="112" fill="url(#bgGrad)" />
+  <rect x="14" y="14" width="484" height="484" rx="100" fill="none" stroke="#fbbf24" stroke-opacity="0.35" stroke-width="6" />
+
+  <!-- Ledger Sheet Card -->
+  <rect x="116" y="88" width="244" height="316" rx="28" fill="url(#goldGrad)" />
+
+  <!-- Header Strip inside Ledger -->
+  <rect x="144" y="122" width="188" height="36" rx="10" fill="#1e0730" />
+  <rect x="160" y="135" width="104" height="10" rx="5" fill="#fde047" />
+  <circle cx="310" cy="140" r="8" fill="#34d399" />
+
+  <!-- Spreadsheet / BKU Table Rows -->
+  <rect x="144" y="182" width="118" height="18" rx="6" fill="#2e094d" fill-opacity="0.85" />
+  <rect x="276" y="182" width="56" height="18" rx="6" fill="#2e094d" fill-opacity="0.65" />
+
+  <rect x="144" y="218" width="118" height="18" rx="6" fill="#2e094d" fill-opacity="0.85" />
+  <rect x="276" y="218" width="56" height="18" rx="6" fill="#2e094d" fill-opacity="0.65" />
+
+  <rect x="144" y="254" width="118" height="18" rx="6" fill="#2e094d" fill-opacity="0.85" />
+  <rect x="276" y="254" width="56" height="18" rx="6" fill="#2e094d" fill-opacity="0.65" />
+
+  <rect x="144" y="290" width="90" height="18" rx="6" fill="#2e094d" fill-opacity="0.85" />
+
+  <!-- Bottom Accent Bar -->
+  <rect x="144" y="340" width="140" height="24" rx="8" fill="#1e0730" fill-opacity="0.92" />
+  <rect x="158" y="348" width="84" height="8" rx="4" fill="#fbbf24" />
+
+  <!-- Verified Shield / Check Badge -->
+  <circle cx="352" cy="356" r="76" fill="#180526" stroke="#fbbf24" stroke-width="10" />
+  <circle cx="352" cy="356" r="56" fill="#10b981" />
+  <path
+    d="M324 356 L344 376 L382 336"
+    fill="none"
+    stroke="#ffffff"
+    stroke-width="16"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+</svg>

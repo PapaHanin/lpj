@@ -22,6 +22,7 @@ import {
 import { useLpjStore } from '../store/lpjStore';
 import { ActiveTab } from '../types';
 import { triggerPrint } from '../utils/printHelper';
+import { PWAInstallButton } from './PWAInstallButton';
 
 export const SidebarNav: React.FC = () => {
   const {
@@ -83,6 +84,7 @@ export const SidebarNav: React.FC = () => {
         </div>
 
         <div className="flex items-center space-x-2">
+          <PWAInstallButton variant="compact" />
           <button
             onClick={() => openTransactionModal()}
             className="bg-amber-400 hover:bg-amber-300 text-purple-950 text-xs font-bold px-2.5 py-1.5 rounded-lg flex items-center gap-1 shadow-sm transition active:scale-95"
@@ -263,6 +265,11 @@ export const SidebarNav: React.FC = () => {
               <HelpCircle className="w-4 h-4 text-emerald-400 shrink-0" />
               <span>Buku Panduan</span>
             </button>
+
+            <PWAInstallButton
+              variant="sidebar"
+              onAction={() => setMobileMenuOpen(false)}
+            />
           </div>
         </nav>
 

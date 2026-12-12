@@ -2,16 +2,14 @@ import React, { useMemo, useState } from 'react';
 import {
   Printer,
   FileSpreadsheet,
-  PlusCircle,
   Pencil,
   Trash2,
   Receipt,
-  Calendar,
   ArrowUp,
   ArrowDown,
   ArrowLeftRight,
-  Hash,
   Eye,
+  EyeOff,
   ShoppingBag,
   ChevronDown,
   ChevronUp,
@@ -19,6 +17,9 @@ import {
   Sparkles,
   RotateCcw,
   RotateCw,
+  PlusCircle,
+  Calendar,
+  Hash,
 } from 'lucide-react';
 import { useLpjStore } from '../store/lpjStore';
 import { buildMonthlyDinasBooks } from '../utils/dinasBooksBuilder';
@@ -36,11 +37,11 @@ export const BkuTunaiView: React.FC = () => {
     transactions,
     pajakRows,
     openTransactionModal,
+    openProfileModal,
     openNotaModal,
     deleteTransaction,
     setSelectedTransactionForKwitansi,
     setActiveTab,
-    openProfileModal,
     openSwapRenumberModal,
     openRapikanModal,
     undoLastStep,
@@ -57,6 +58,7 @@ export const BkuTunaiView: React.FC = () => {
   const [showSubDetails, setShowSubDetails] = useState<boolean>(false);
   const [printWithSubDetails, setPrintWithSubDetails] = useState<boolean>(true);
   const [expandedTxIds, setExpandedTxIds] = useState<Set<string>>(new Set());
+  const [showHeaderPanel, setShowHeaderPanel] = useState<boolean>(true);
 
   const toggleExpandTx = (id: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
@@ -109,180 +111,212 @@ export const BkuTunaiView: React.FC = () => {
   return (
     <div className="space-y-6 pb-16">
       {/* Action Header Ribbon */}
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-[#220738] p-4 rounded-2xl border border-amber-400/30 text-white shadow-lg print:hidden">
-        <div>
-          <div className="flex items-center space-x-2">
-            <h2 className="text-base font-bold text-white flex items-center gap-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse"></span>
-              Buku Pembantu Kas Tunai — Format Dinas 2026
-            </h2>
-            <span className="bg-amber-400 text-purple-950 text-[11px] font-black px-2 py-0.5 rounded-md shadow-xs">
-              Termasuk Pajak Kas Tunai + Nota
-            </span>
-          </div>
-          <p className="text-xs text-purple-200/90 mt-0.5">
-            Mencatat penerimaan tarik tunai (CEK), belanja kas tunai, upah tukang, serta pungutan &amp; setoran pajak kas tunai. Sinkron 100% dengan Tutup Buku BKU.
-          </p>
+      {!showHeaderPanel ? (
+        <div className="flex items-center justify-between bg-[#220738] px-4 py-2.5 rounded-2xl border border-amber-400/30 text-white shadow-md print:hidden">
+          <h2 className="text-sm font-bold text-white flex items-center gap-2">
+            <span className="w-2 h-2 rounded-full bg-amber-400"></span>
+            Buku Pembantu Kas Tunai — Format Dinas 2026
+          </h2>
+          <button
+            type="button"
+            onClick={() => setShowHeaderPanel(true)}
+            className="p-2 rounded-xl bg-purple-900/80 hover:bg-purple-800 text-amber-300 border border-amber-400/30 transition active:scale-95 cursor-pointer"
+            title="Tampilkan panel kontrol"
+            aria-label="Tampilkan panel kontrol"
+          >
+            <Eye className="w-4 h-4" />
+          </button>
         </div>
+      ) : (
+        <div className="bg-[#220738] p-4 rounded-2xl border border-amber-400/30 text-white shadow-lg space-y-3 print:hidden">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-base font-bold text-white flex items-center gap-2">
+                  <span className="w-2.5 h-2.5 rounded-full bg-amber-400"></span>
+                  <span>Buku Pembantu Kas Tunai — Format Dinas 2026</span>
+                </h2>
+                <span className="bg-amber-400 text-purple-950 text-[11px] font-black px-2 py-0.5 rounded-md shadow-xs">
+                  Termasuk Pajak Kas Tunai + Nota
+                </span>
+              </div>
+              <p className="text-xs text-purple-200/90 mt-1">
+                Mencatat penerimaan tarik tunai (CEK), belanja kas tunai, upah tukang, serta pungutan &amp; setoran pajak kas tunai. Sinkron 100% dengan Tutup Buku BKU.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowHeaderPanel(false)}
+              className="p-2 rounded-xl bg-purple-900/80 hover:bg-purple-800 text-amber-300 border border-amber-400/30 transition active:scale-95 cursor-pointer shrink-0"
+              title="Sembunyikan panel kontrol"
+              aria-label="Sembunyikan panel kontrol"
+            >
+              <EyeOff className="w-4 h-4" />
+            </button>
+          </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {monthlyDinasBooks.length > 1 && (
-            <div className="flex items-center gap-1 bg-purple-950/80 p-1 rounded-xl border border-amber-400/30">
-              <button
-                onClick={() => setSelectedMonthKey('ALL')}
-                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                  selectedMonthKey === 'ALL'
-                    ? 'bg-amber-400 text-purple-950 shadow-sm'
-                    : 'text-purple-200 hover:bg-purple-800'
-                }`}
-              >
-                Semua Bulan ({monthlyDinasBooks.length})
-              </button>
-              {monthlyDinasBooks.map((g) => (
+          <div className="flex flex-wrap items-center gap-2">
+            {monthlyDinasBooks.length > 1 && (
+              <div className="flex items-center gap-1 bg-purple-950/80 p-1 rounded-xl border border-amber-400/30 flex-wrap">
                 <button
-                  key={g.monthKey}
-                  onClick={() => setSelectedMonthKey(g.monthKey)}
+                  onClick={() => setSelectedMonthKey('ALL')}
                   className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                    selectedMonthKey === g.monthKey
+                    selectedMonthKey === 'ALL'
                       ? 'bg-amber-400 text-purple-950 shadow-sm'
                       : 'text-purple-200 hover:bg-purple-800'
                   }`}
                 >
-                  {g.label}
+                  Semua Bulan ({monthlyDinasBooks.length})
                 </button>
-              ))}
-            </div>
-          )}
+                {monthlyDinasBooks.map((g) => (
+                  <button
+                    key={g.monthKey}
+                    onClick={() => setSelectedMonthKey(g.monthKey)}
+                    className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                      selectedMonthKey === g.monthKey
+                        ? 'bg-amber-400 text-purple-950 shadow-sm'
+                        : 'text-purple-200 hover:bg-purple-800'
+                    }`}
+                  >
+                    {g.label}
+                  </button>
+                ))}
+              </div>
+            )}
 
-          <BkuSearchBar
-            searchQuery={searchQuery}
-            setSearchQuery={setSearchQuery}
-            totalMatches={totalMatches}
-            onClear={() => setSearchQuery('')}
-            placeholder="Cari transaksi kas tunai / rincian nota..."
-          />
+            <BkuSearchBar
+              searchQuery={searchQuery}
+              setSearchQuery={setSearchQuery}
+              totalMatches={totalMatches}
+              onClear={() => setSearchQuery('')}
+              placeholder="Cari transaksi kas tunai / rincian nota..."
+            />
 
-          <button
-            onClick={openProfileModal}
-            className="flex items-center space-x-1 bg-purple-900/80 hover:bg-purple-800 text-amber-300 border border-amber-400/30 text-xs font-bold px-3 py-2 rounded-xl transition active:scale-95 cursor-pointer"
-          >
-            <Calendar className="w-4 h-4 text-amber-400" />
-            <span>Pengaturan Profil</span>
-          </button>
-
-          <button
-            onClick={() => openSwapRenumberModal(undefined, undefined, 'shift')}
-            className="flex items-center space-x-1.5 bg-amber-400 hover:bg-amber-300 text-purple-950 text-xs font-black px-3.5 py-2 rounded-xl shadow-md transition active:scale-95 cursor-pointer"
-          >
-            <Hash className="w-4 h-4 text-purple-900" />
-            <span>Ganti &amp; Urutkan</span>
-          </button>
-
-          <button
-            onClick={openRapikanModal}
-            className="flex items-center space-x-1.5 bg-emerald-400 hover:bg-emerald-300 text-purple-950 text-xs font-black px-3.5 py-2 rounded-xl shadow-md transition active:scale-95 cursor-pointer"
-            title="Rapikan uraian & nama toko ratusan transaksi lama sekaligus ke Format Dinas 2026"
-          >
-            <Sparkles className="w-4 h-4 text-purple-950" />
-            <span>Rapikan Format Dinas</span>
-          </button>
-
-          <button
-            onClick={() => undoLastStep()}
-            className={`flex items-center space-x-1.5 text-xs font-black px-3.5 py-2 rounded-xl shadow-md transition active:scale-95 cursor-pointer ${
-              undoSnapshots && undoSnapshots.length > 0
-                ? 'bg-sky-400 hover:bg-sky-300 text-purple-950'
-                : 'bg-purple-900/70 hover:bg-purple-800 text-sky-200 border border-sky-700/60'
-            }`}
-            title={
-              undoSnapshots && undoSnapshots.length > 0
-                ? `Undo / Kembali ke: ${undoSnapshots[0].label}`
-                : 'Undo / Kembali ke kegiatan sebelumnya'
-            }
-          >
-            <RotateCcw className="w-4 h-4" />
-            <span>
-              Restore{undoSnapshots && undoSnapshots.length > 0 ? ` (${undoSnapshots.length})` : ''}
-            </span>
-          </button>
-
-          {redoSnapshots && redoSnapshots.length > 0 && (
             <button
-              onClick={() => redoLastStep()}
-              className="flex items-center space-x-1 bg-indigo-400 hover:bg-indigo-300 text-purple-950 text-xs font-black px-3 py-2 rounded-xl shadow-md transition active:scale-95 cursor-pointer"
-              title={`Maju / Redo (${redoSnapshots.length} langkah)`}
+              onClick={openProfileModal}
+              className="flex items-center space-x-1.5 bg-purple-900/80 hover:bg-purple-800 text-amber-300 border border-amber-400/30 text-xs font-bold px-3 py-2 rounded-xl transition active:scale-95 cursor-pointer"
+              title="Pengaturan Identitas Sekolah, Pejabat & Bulan Laporan"
             >
-              <RotateCw className="w-4 h-4" />
-              <span>Redo ({redoSnapshots.length})</span>
+              <Calendar className="w-4 h-4 text-amber-400" />
+              <span>Pengaturan Profil</span>
             </button>
-          )}
 
-          <button
-            onClick={() =>
-              openTransactionModal(undefined, {
-                metode: 'TUNAI',
-                jenis: 'PENGELUARAN',
-              })
-            }
-            className="flex items-center space-x-1.5 bg-gradient-to-r from-amber-400 to-yellow-400 hover:from-amber-300 hover:to-yellow-300 text-purple-950 text-xs font-black px-4 py-2 rounded-xl shadow-md transition active:scale-95 cursor-pointer border border-amber-300"
-          >
-            <PlusCircle className="w-4 h-4 text-purple-950" />
-            <span>+ Input Belanja</span>
-          </button>
+            <button
+              onClick={() => openSwapRenumberModal()}
+              className="flex items-center space-x-1.5 bg-amber-400 hover:bg-amber-300 text-purple-950 text-xs font-black px-3 py-2 rounded-xl shadow-md transition active:scale-95 cursor-pointer"
+              title="Tukar Nomor Bukti, Sisipkan & Urutkan Kuitansi"
+            >
+              <Hash className="w-4 h-4 text-purple-950" />
+              <span>Ganti &amp; Urutkan</span>
+            </button>
 
-          <button
-            onClick={() => setShowSubDetails((prev) => !prev)}
-            className={`flex items-center space-x-1.5 text-xs font-bold px-3 py-2 rounded-xl transition cursor-pointer border ${
-              showSubDetails
-                ? 'bg-amber-400 text-purple-950 border-amber-300 shadow-sm'
-                : 'bg-purple-900/80 hover:bg-purple-800 text-purple-200 border-purple-700'
-            }`}
-          >
-            <Eye className="w-3.5 h-3.5 text-amber-400" />
-            <span>{showSubDetails ? 'Sembunyikan Item' : 'Lihat Semua Item'}</span>
-          </button>
+            <button
+              onClick={openRapikanModal}
+              className="flex items-center space-x-1.5 bg-emerald-400 hover:bg-emerald-300 text-purple-950 text-xs font-black px-3 py-2 rounded-xl shadow-md transition active:scale-95 cursor-pointer"
+              title="Rapikan uraian & nama toko ke Format Dinas 2026"
+            >
+              <Sparkles className="w-4 h-4 text-purple-950" />
+              <span>Rapikan Format Dinas</span>
+            </button>
 
-          <button
-            onClick={() => {
-              setPrintWithSubDetails((prev) => {
-                const next = !prev;
-                showToast({
-                  type: 'info',
-                  title: next ? 'Cetak Nota Aktif' : 'Cetak Nota Ringkas',
-                  message: next
-                    ? 'Semua rincian nota belanja akan otomatis tercetak di lembar Kas Tunai.'
-                    : 'Rincian nota belanja disembunyikan saat dicetak (format ringkas Dinas).',
+            <button
+              onClick={() => undoLastStep()}
+              className={`flex items-center space-x-1.5 text-xs font-black px-3 py-2 rounded-xl shadow-md transition active:scale-95 cursor-pointer ${
+                undoSnapshots && undoSnapshots.length > 0
+                  ? 'bg-sky-400 hover:bg-sky-300 text-purple-950'
+                  : 'bg-purple-900/70 hover:bg-purple-800 text-sky-200 border border-sky-700/60'
+              }`}
+              title={
+                undoSnapshots && undoSnapshots.length > 0
+                  ? `Undo / Kembali ke: ${undoSnapshots[0].label}`
+                  : 'Undo / Kembali ke kegiatan sebelumnya'
+              }
+            >
+              <RotateCcw className="w-4 h-4" />
+              <span>
+                Restore{undoSnapshots && undoSnapshots.length > 0 ? ` (${undoSnapshots.length})` : ''}
+              </span>
+            </button>
+
+            {redoSnapshots && redoSnapshots.length > 0 && (
+              <button
+                onClick={() => redoLastStep()}
+                className="flex items-center space-x-1 bg-indigo-400 hover:bg-indigo-300 text-purple-950 text-xs font-black px-3 py-2 rounded-xl shadow-md transition active:scale-95 cursor-pointer"
+                title={`Maju / Redo (${redoSnapshots.length} langkah)`}
+              >
+                <RotateCw className="w-4 h-4" />
+                <span>Redo ({redoSnapshots.length})</span>
+              </button>
+            )}
+
+            <button
+              onClick={() =>
+                openTransactionModal(undefined, {
+                  metode: 'TUNAI',
+                  jenis: 'PENGELUARAN',
+                  withSubItems: true,
+                })
+              }
+              className="flex items-center space-x-1.5 bg-gradient-to-r from-amber-400 to-yellow-400 hover:from-amber-300 hover:to-yellow-300 text-purple-950 text-xs font-black px-3.5 py-2 rounded-xl shadow-md transition active:scale-95 cursor-pointer"
+            >
+              <PlusCircle className="w-4 h-4 text-purple-950" />
+              <span>+ Input Belanja</span>
+            </button>
+
+            <button
+              onClick={() => setShowSubDetails((prev) => !prev)}
+              className={`flex items-center space-x-1.5 text-xs font-bold px-3 py-2 rounded-xl transition cursor-pointer border ${
+                showSubDetails
+                  ? 'bg-amber-400 text-purple-950 border-amber-300 shadow-sm'
+                  : 'bg-purple-900/80 hover:bg-purple-800 text-purple-200 border-purple-700'
+              }`}
+            >
+              <Eye className="w-3.5 h-3.5 text-amber-400" />
+              <span>{showSubDetails ? 'Tutup Rincian' : 'Lihat Semua Item'}</span>
+            </button>
+
+            <button
+              onClick={() => {
+                setPrintWithSubDetails((prev) => {
+                  const next = !prev;
+                  showToast({
+                    type: 'info',
+                    title: next ? 'Cetak Nota Aktif' : 'Cetak Nota Ringkas',
+                    message: next
+                      ? 'Rincian nota belanja tercetak di lembar Kas Tunai.'
+                      : 'Rincian nota disembunyikan saat dicetak.',
+                  });
+                  return next;
                 });
-                return next;
-              });
-            }}
-            className={`flex items-center space-x-1.5 text-xs font-bold px-3 py-2 rounded-xl transition cursor-pointer border ${
-              printWithSubDetails
-                ? 'bg-emerald-400 text-emerald-950 border-emerald-300 shadow-sm'
-                : 'bg-purple-900/80 hover:bg-purple-800 text-purple-200 border-purple-700'
-            }`}
-          >
-            <ShoppingBag className="w-3.5 h-3.5" />
-            <span>Cetak Nota: {printWithSubDetails ? 'AKTIF' : 'RINGKAS'}</span>
-          </button>
+              }}
+              className={`flex items-center space-x-1.5 text-xs font-bold px-3 py-2 rounded-xl transition cursor-pointer border ${
+                printWithSubDetails
+                  ? 'bg-emerald-400 text-emerald-950 border-emerald-300 shadow-sm'
+                  : 'bg-purple-900/80 hover:bg-purple-800 text-purple-200 border-purple-700'
+              }`}
+            >
+              <ShoppingBag className="w-3.5 h-3.5" />
+              <span>Cetak Nota: {printWithSubDetails ? 'AKTIF' : 'NON-AKTIF'}</span>
+            </button>
 
-          <button
-            onClick={() => exportLpjToExcel(profile, transactions)}
-            className="flex items-center space-x-1.5 bg-purple-900/80 hover:bg-purple-800 text-amber-300 border border-amber-400/30 text-xs font-bold px-3 py-2 rounded-xl transition active:scale-95 cursor-pointer"
-          >
-            <FileSpreadsheet className="w-4 h-4 text-amber-400" />
-            <span>Export Excel</span>
-          </button>
+            <button
+              onClick={() => exportLpjToExcel(profile, transactions)}
+              className="flex items-center space-x-1.5 bg-purple-900/80 hover:bg-purple-800 text-amber-300 border border-amber-400/30 text-xs font-bold px-3 py-2 rounded-xl transition active:scale-95 cursor-pointer"
+            >
+              <FileSpreadsheet className="w-4 h-4 text-amber-400" />
+              <span>Export Excel</span>
+            </button>
 
-          <button
-            onClick={handlePrint}
-            className="flex items-center space-x-1.5 bg-gradient-to-r from-amber-400 to-yellow-400 hover:from-amber-300 hover:to-yellow-300 text-purple-950 text-xs font-black px-4 py-2 rounded-xl shadow-md transition active:scale-95 cursor-pointer border border-amber-300"
-          >
-            <Printer className="w-4 h-4 text-purple-950" />
-            <span>Cetak Kas Tunai</span>
-          </button>
+            <button
+              onClick={handlePrint}
+              className="flex items-center space-x-1.5 bg-gradient-to-r from-amber-400 to-yellow-400 hover:from-amber-300 hover:to-yellow-300 text-purple-950 text-xs font-black px-3.5 py-2 rounded-xl shadow-md transition active:scale-95 cursor-pointer border border-amber-300"
+            >
+              <Printer className="w-4 h-4 text-purple-950" />
+              <span>Cetak Kas Tunai</span>
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Banner Filter Pencarian Aktif */}
       <SearchActiveBanner

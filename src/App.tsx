@@ -17,6 +17,7 @@ import { RapikanTransaksiModal } from './components/RapikanTransaksiModal';
 import { NotaDetailModal } from './components/NotaDetailModal';
 import { GuideModal } from './components/GuideModal';
 import { ToastNotification } from './components/ToastNotification';
+import { OfflineIndicator } from './components/OfflineIndicator';
 
 export default function App() {
   const { activeTab, profile } = useLpjStore();
@@ -74,6 +75,7 @@ export default function App() {
       <NotaDetailModal />
       <GuideModal />
       <ToastNotification />
+      <OfflineIndicator />
     </div>
   );
 }
