@@ -1,18 +1,13 @@
 import React from 'react';
 import {
-  Wallet,
-  TrendingUp,
   Landmark,
   Banknote,
   Receipt,
   FileSpreadsheet,
-  CheckCircle2,
-  Building2,
   Calendar,
   ArrowUpRight,
   ArrowDownRight,
   PlusCircle,
-  FileText,
   Printer,
   HardDrive,
 } from 'lucide-react';
@@ -23,16 +18,17 @@ import { formatRupiah, formatRupiahBulat } from '../utils/terbilang';
 import { formatToSlashDate } from '../utils/dateUtils';
 import { exportLpjToExcel } from '../utils/excelExport';
 import { triggerPrint } from '../utils/printHelper';
+import { DashboardExpenseChart } from './DashboardExpenseChart';
 
 export const DashboardView: React.FC = () => {
   const {
     profile,
     transactions,
     pajakRows,
+    masterBahanList,
     setActiveTab,
     openTransactionModal,
     setSelectedTransactionForKwitansi,
-    openProfileModal,
     openBackupModal,
   } = useLpjStore();
 
@@ -42,7 +38,6 @@ export const DashboardView: React.FC = () => {
     [transactions, pajakRows, profile]
   );
   const lastDinasBook = dinasBooks.length > 0 ? dinasBooks[dinasBooks.length - 1] : null;
-  const pajakBelumDisetor = lastDinasBook ? lastDinasBook.saldoAkhirPajak : 0;
   const summary = {
     ...baseSummary,
     saldoBank: lastDinasBook ? lastDinasBook.saldoAkhirBank : baseSummary.saldoBank,
@@ -204,165 +199,11 @@ export const DashboardView: React.FC = () => {
         </div>
       </div>
 
-      {/* Saldo Kumulatif Box & Quick Modules */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Posisi Penutupan Kas */}
-        <div className="bg-[#220738] rounded-2xl p-6 border-2 border-amber-400/30 shadow-lg text-white">
-          <div className="flex items-center justify-between border-b border-purple-800 pb-3 mb-4">
-            <h2 className="font-bold text-white text-sm flex items-center gap-2">
-              <Wallet className="w-4 h-4 text-amber-400" />
-              Posisi Penutupan Kas Terkini
-            </h2>
-            <span className="text-[11px] font-bold text-purple-950 bg-amber-400 px-2 py-0.5 rounded-md shadow-xs">
-              Balance
-            </span>
-          </div>
-
-          <div className="space-y-3">
-            <div className="flex justify-between items-center text-xs sm:text-sm py-1.5 border-b border-purple-900/60">
-              <span className="text-purple-200">Sisa Saldo Bank:</span>
-              <span className="font-bold font-mono text-sky-300">
-                {formatRupiah(summary.saldoBank)}
-              </span>
-            </div>
-            <div className="flex justify-between items-center text-xs sm:text-sm py-1.5 border-b border-purple-900/60">
-              <span className="text-purple-200">Sisa Saldo Kas Tunai:</span>
-              <span className="font-bold font-mono text-amber-300">
-                {formatRupiah(summary.saldoTunai)}
-              </span>
-            </div>
-            <div className="flex justify-between items-center text-xs sm:text-sm py-2.5 bg-amber-400 text-purple-950 px-3.5 rounded-xl font-black shadow-md">
-              <span className="font-bold">Total Saldo Kumulatif:</span>
-              <span className="font-black font-mono text-base">
-                {formatRupiah(summary.saldoKumulatif)}
-              </span>
-            </div>
-            {pajakBelumDisetor > 0 && (
-              <div className="bg-purple-950/80 border border-amber-400/30 rounded-xl px-3 py-2 text-xs space-y-1">
-                <div className="flex justify-between items-center text-amber-200">
-                  <span>Pajak Belum Disetor (di Saldo):</span>
-                  <span className="font-mono font-bold">
-                    {formatRupiah(pajakBelumDisetor)}
-                  </span>
-                </div>
-                <div className="flex justify-between items-center text-purple-100">
-                  <span>Sisa Kas Bersih Setelah Pajak:</span>
-                  <span
-                    className={`font-mono font-black ${
-                      summary.saldoKumulatif - pajakBelumDisetor < 0
-                        ? 'text-rose-300'
-                        : 'text-emerald-300'
-                    }`}
-                  >
-                    {formatRupiah(summary.saldoKumulatif - pajakBelumDisetor)}
-                  </span>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Pejabat Penandatangan Mini Card */}
-          <div className="mt-5 pt-4 border-t border-purple-800/80 text-xs space-y-2">
-            <div className="flex justify-between text-purple-200">
-              <span>Kepala Sekolah:</span>
-              <span className="font-bold text-white text-right">
-                {profile.namaKepalaSekolah}
-              </span>
-            </div>
-            <div className="flex justify-between text-purple-200">
-              <span>Bendahara DAK:</span>
-              <span className="font-bold text-white text-right">
-                {profile.namaBendahara}
-              </span>
-            </div>
-            <button
-              onClick={openProfileModal}
-              className="mt-3 w-full py-2 text-center text-xs font-bold text-amber-300 hover:text-purple-950 hover:bg-amber-400 rounded-xl border border-amber-400/40 transition active:scale-95 cursor-pointer"
-            >
-              Ubah Data Pejabat / Kop Proyek
-            </button>
-          </div>
-        </div>
-
-        {/* Quick Nav Cards */}
-        <div className="lg:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div
-            onClick={() => setActiveTab('bku')}
-            className="group bg-[#220738] p-5 rounded-2xl border border-amber-400/25 hover:border-amber-400 hover:shadow-xl hover:shadow-amber-400/10 transition-all cursor-pointer flex flex-col justify-between text-white"
-          >
-            <div>
-              <div className="w-10 h-10 rounded-xl bg-amber-400/20 text-amber-300 flex items-center justify-center mb-3 group-hover:scale-110 group-hover:bg-amber-400 group-hover:text-purple-950 transition border border-amber-400/30">
-                <FileSpreadsheet className="w-5 h-5" />
-              </div>
-              <h3 className="font-bold text-white text-sm group-hover:text-amber-300 transition">Buku Kas Umum (BKU)</h3>
-              <p className="text-xs text-purple-200/90 mt-1">
-                Laporan gabungan penerimaan DAK & realisasi pengeluaran fisik secara kronologis lengkap dengan saldo berjalan.
-              </p>
-            </div>
-            <div className="mt-4 flex items-center text-xs font-bold text-amber-400 group-hover:translate-x-1 transition">
-              <span>Buka BKU Lengkap</span>
-              <ArrowUpRight className="w-4 h-4 ml-1" />
-            </div>
-          </div>
-
-          <div
-            onClick={() => setActiveTab('bku-tunai')}
-            className="group bg-[#220738] p-5 rounded-2xl border border-amber-400/25 hover:border-amber-400 hover:shadow-xl hover:shadow-amber-400/10 transition-all cursor-pointer flex flex-col justify-between text-white"
-          >
-            <div>
-              <div className="w-10 h-10 rounded-xl bg-amber-400/20 text-amber-300 flex items-center justify-center mb-3 group-hover:scale-110 group-hover:bg-amber-400 group-hover:text-purple-950 transition border border-amber-400/30">
-                <Banknote className="w-5 h-5" />
-              </div>
-              <h3 className="font-bold text-white text-sm group-hover:text-amber-300 transition">BKU Pembantu Tunai</h3>
-              <p className="text-xs text-purple-200/90 mt-1">
-                Buku kas khusus transaksi fisik tunai lengkap dengan rincian sub-nota material (Pasir, Semen, Kayu, Upah).
-              </p>
-            </div>
-            <div className="mt-4 flex items-center text-xs font-bold text-amber-400 group-hover:translate-x-1 transition">
-              <span>Buka BKU Tunai</span>
-              <ArrowUpRight className="w-4 h-4 ml-1" />
-            </div>
-          </div>
-
-          <div
-            onClick={() => setActiveTab('bk-bank')}
-            className="group bg-[#220738] p-5 rounded-2xl border border-amber-400/25 hover:border-amber-400 hover:shadow-xl hover:shadow-amber-400/10 transition-all cursor-pointer flex flex-col justify-between text-white"
-          >
-            <div>
-              <div className="w-10 h-10 rounded-xl bg-sky-500/20 text-sky-300 flex items-center justify-center mb-3 group-hover:scale-110 group-hover:bg-amber-400 group-hover:text-purple-950 transition border border-sky-400/30">
-                <Landmark className="w-5 h-5" />
-              </div>
-              <h3 className="font-bold text-white text-sm group-hover:text-amber-300 transition">Buku Kas Bank</h3>
-              <p className="text-xs text-purple-200/90 mt-1">
-                Laporan mutasi rekening bank (Setoran DAK, penarikan dana bertahap ke kas tunai, dan saldo bank).
-              </p>
-            </div>
-            <div className="mt-4 flex items-center text-xs font-bold text-amber-400 group-hover:translate-x-1 transition">
-              <span>Buka BK Bank</span>
-              <ArrowUpRight className="w-4 h-4 ml-1" />
-            </div>
-          </div>
-
-          <div
-            onClick={() => setActiveTab('bku-pajak')}
-            className="group bg-[#220738] p-5 rounded-2xl border border-amber-400/25 hover:border-amber-400 hover:shadow-xl hover:shadow-amber-400/10 transition-all cursor-pointer flex flex-col justify-between text-white"
-          >
-            <div>
-              <div className="w-10 h-10 rounded-xl bg-amber-400/20 text-amber-300 flex items-center justify-center mb-3 group-hover:scale-110 group-hover:bg-amber-400 group-hover:text-purple-950 transition border border-amber-400/30">
-                <Receipt className="w-5 h-5" />
-              </div>
-              <h3 className="font-bold text-white text-sm group-hover:text-amber-300 transition">BKU Pembantu Pajak</h3>
-              <p className="text-xs text-purple-200/90 mt-1">
-                Buku Pembantu Pajak (PPN, PPh 21, PPh 22, PPh 23) lengkap dengan kalkulator pajak & tanda tangan 3 pihak.
-              </p>
-            </div>
-            <div className="mt-4 flex items-center text-xs font-bold text-amber-400 group-hover:translate-x-1 transition">
-              <span>Buka BKU Pajak</span>
-              <ArrowUpRight className="w-4 h-4 ml-1" />
-            </div>
-          </div>
-        </div>
-      </div>
+      {/* Grafik Komposisi & Persentase Belanja (Bahan Material, Batu, Pasir, Upah Tukang, dll.) */}
+      <DashboardExpenseChart
+        transactions={transactions}
+        masterBahanList={masterBahanList}
+      />
 
       {/* Recent Transactions Preview */}
       <div className="bg-[#220738] rounded-2xl border border-amber-400/30 shadow-xl overflow-hidden text-white">

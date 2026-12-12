@@ -65,12 +65,42 @@ function aistudioMediaPlugin(): Plugin {
 }
 // LINT.ThenChange(//depot/google3/java/com/google/alkali/boq/makersuite/applet_dev_service/templates/initializers/react_theme/vite.config.ts:aistudio_media_plugin)
 
+function disableHmrClientConnectPlugin(): Plugin {
+  return {
+    name: 'vite-plugin-disable-hmr-client-connect',
+    enforce: 'post',
+    transform(code, id) {
+      if (
+        process.env.DISABLE_HMR === 'true' &&
+        (id.includes('/vite/dist/client/client.mjs') ||
+          id.endsWith('/@vite/client'))
+      ) {
+        return code
+          .replace(
+            'transport.connect(createHMRHandler(handleMessage));',
+            '/* HMR WebSocket skipped because DISABLE_HMR=true */',
+          )
+          .replace(
+            'throw new Error("send was called before connect");',
+            'return;',
+          )
+          .replace(
+            'throw new Error("invoke was called before connect");',
+            'return;',
+          );
+      }
+      return null;
+    },
+  };
+}
+
 export default defineConfig(() => {
   return {
     plugins: [
       react(),
       tailwindcss(),
       aistudioMediaPlugin(),
+      disableHmrClientConnectPlugin(),
       VitePWA({
         registerType: 'autoUpdate',
         includeAssets: [
