@@ -31,7 +31,9 @@ import { getEarliestDanaMasukDate } from '../utils/lpjAuditUtils';
 import { extractTransactionHistory } from '../utils/transactionHistory';
 import { suggestBkuForDate, getHarmonizedDateForBku, parseBkuNumber } from '../utils/bkuUtils';
 import {
+  STANDARD_URAIAN_PRESETS,
   SubItemTaxAddonMode,
+  UraianPresetOption,
   buildAutoTaxProposalForManualTx,
   buildManualDinasUraianFromRincian,
   computeSubItemTaxAddonAmount,
@@ -79,10 +81,8 @@ export const TransactionModal: React.FC = () => {
   const [keterangan, setKeterangan] = useState('');
   const [hasSubItems, setHasSubItems] = useState(false);
   const [subItems, setSubItems] = useState<SubItem[]>([]);
-  const [autoFillNotice, setAutoFillNotice] = useState<string | null>(null);
   const [shiftSubsequentBku, setShiftSubsequentBku] = useState(false);
   const [bkuSuggestionNotice, setBkuSuggestionNotice] = useState<string | null>(null);
-  const [autoUraianFromRincian, setAutoUraianFromRincian] = useState<boolean>(true);
   const [editTaxAddonMode, setEditTaxAddonMode] = useState<SubItemTaxAddonMode>('NONE');
   const [initialDetectedTaxAddon, setInitialDetectedTaxAddon] = useState<{
     mode: SubItemTaxAddonMode;
@@ -99,6 +99,12 @@ export const TransactionModal: React.FC = () => {
   const [manualAutoTaxStatus, setManualAutoTaxStatus] = useState<'BELUM' | 'SUDAH'>('BELUM');
   const [manualPph4Rate, setManualPph4Rate] = useState<3.5 | 4>(3.5);
   const [saveNewSubItemsToMaster, setSaveNewSubItemsToMaster] = useState<boolean>(true);
+  const [openUraianDropdown, setOpenUraianDropdown] = useState<boolean>(false);
+  const [uraianShowAllOptions, setUraianShowAllOptions] = useState<boolean>(false);
+  const [highlightedUraianIdx, setHighlightedUraianIdx] = useState<number>(0);
+  const uraianInputRef = useRef<HTMLInputElement | null>(null);
+  const suppressNextUraianFocusOpenRef = useRef<boolean>(false);
+  const lastSelectedUraianRef = useRef<string>('');
   const [openSubItemDropdownIdx, setOpenSubItemDropdownIdx] = useState<number | null>(null);
   const [highlightedCatalogIdx, setHighlightedCatalogIdx] = useState<number>(0);
   const volumeInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
@@ -170,6 +176,59 @@ export const TransactionModal: React.FC = () => {
     });
     return Array.from(unitMap.values());
   }, [mergedCatalog.uniqueUnits]);
+
+  // Daftar pilihan Uraian Transaksi (Template standar DAK + riwayat transaksi unik, tanpa duplikat)
+  const mergedUraianOptions = useMemo<UraianPresetOption[]>(() => {
+    const seen = new Set<string>();
+    const combined: UraianPresetOption[] = [];
+
+    STANDARD_URAIAN_PRESETS.forEach((preset) => {
+      const key = preset.label.trim().toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        combined.push(preset);
+      }
+    });
+
+    history.uniqueUraian.forEach((past) => {
+      const trimmed = past.trim();
+      if (!trimmed) return;
+      const key = trimmed.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        combined.push({
+          label: trimmed,
+          kategori: 'Riwayat',
+          source: 'riwayat',
+        });
+      }
+    });
+
+    return combined;
+  }, [history.uniqueUraian]);
+
+  const filteredUraianOptions = useMemo<UraianPresetOption[]>(() => {
+    if (!openUraianDropdown) return [];
+    if (uraianShowAllOptions) {
+      return mergedUraianOptions;
+    }
+    const trimmed = uraian.trim().toLowerCase();
+    if (!trimmed) {
+      return mergedUraianOptions;
+    }
+    const tokens = trimmed.split(/\s+/).filter(Boolean);
+    const matched = mergedUraianOptions.filter((opt) => {
+      const haystack = `${opt.label} ${opt.kategori}`.toLowerCase();
+      return tokens.every((tok) => haystack.includes(tok));
+    });
+    return matched.sort((a, b) => {
+      const aStarts = a.label.toLowerCase().startsWith(trimmed) ? 0 : 1;
+      const bStarts = b.label.toLowerCase().startsWith(trimmed) ? 0 : 1;
+      if (aStarts !== bStarts) return aStarts - bStarts;
+      if (a.source !== b.source) return a.source === 'template' ? -1 : 1;
+      return a.label.localeCompare(b.label, 'id-ID');
+    });
+  }, [openUraianDropdown, uraianShowAllOptions, uraian, mergedUraianOptions]);
 
   // Suggest next Kwitansi number (KW-001, KW-002, etc.) matching running kwitansi
   const getNextKwSuggestion = () => {
@@ -260,11 +319,14 @@ export const TransactionModal: React.FC = () => {
       setInitialDetectedTaxAddon(detectedAddon);
       setEditTaxAddonMode(detectedAddon.mode);
       setFixedTaxAddonAmount(detectedAddon.fixedDiff);
-      setAutoUraianFromRincian(false);
       setShowAdvancedDetails(true);
       setUserTouchedJenisBiaya(true);
       setUserTouchedNomorBukti(true);
       setManualAutoTaxEnabled(false);
+      setOpenUraianDropdown(false);
+      setUraianShowAllOptions(false);
+      setHighlightedUraianIdx(0);
+      lastSelectedUraianRef.current = '';
       setOpenSubItemDropdownIdx(null);
       setHighlightedCatalogIdx(0);
       setSaveNewSubItemsToMaster(true);
@@ -284,16 +346,18 @@ export const TransactionModal: React.FC = () => {
       setManualNominal(0);
       setPenerima('');
       setKeterangan('');
-      setAutoFillNotice(null);
       setShiftSubsequentBku(false);
       setBkuSuggestionNotice(null);
-      setAutoUraianFromRincian(!modalPreset?.uraian);
       setInitialDetectedTaxAddon({ mode: 'NONE', fixedDiff: 0 });
       setEditTaxAddonMode('NONE');
       setFixedTaxAddonAmount(0);
       setShowAdvancedDetails(false);
       setUserTouchedJenisBiaya(false);
       setUserTouchedNomorBukti(Boolean(modalPreset?.nomorBukti));
+      setOpenUraianDropdown(false);
+      setUraianShowAllOptions(false);
+      setHighlightedUraianIdx(0);
+      lastSelectedUraianRef.current = '';
       setManualAutoTaxEnabled(true);
       setManualAutoTaxMode('BRUTO');
       setManualAutoTaxStatus('BELUM');
@@ -370,68 +434,65 @@ export const TransactionModal: React.FC = () => {
     }
   };
 
-  // Handle Uraian input change and autocomplete matching from previous transactions
-  const handleUraianChange = (val: string, isAutoGenerated = false) => {
+  // Ketik manual uraian (tanpa autofill penerima/nominal/rincian)
+  const handleUraianChange = (val: string) => {
     setUraian(val);
-    if (!isAutoGenerated) {
-      if (!val.trim()) {
-        setAutoUraianFromRincian(true);
-      } else {
-        setAutoUraianFromRincian(false);
-      }
-    }
+    setUraianShowAllOptions(false);
+    setHighlightedUraianIdx(0);
 
-    const trimmed = val.trim().toLowerCase();
-    if (!trimmed) {
-      setAutoFillNotice(null);
+    const selectedBase = lastSelectedUraianRef.current;
+    if (
+      selectedBase &&
+      val.trim().toLowerCase().startsWith(selectedBase.toLowerCase()) &&
+      val.length >= selectedBase.length
+    ) {
+      // User sedang mengedit/menambah kata di akhir uraian yang baru dipilih -> biarkan mengetik bebas
+      setOpenUraianDropdown(false);
       return;
     }
 
-    const matchedTx = history.transactionsByUraian.get(trimmed);
-    if (matchedTx && !transactionToEdit) {
-      const filledDetails: string[] = [];
+    lastSelectedUraianRef.current = '';
+    setOpenUraianDropdown(true);
+  };
 
-      // Autofill recipient if current input is empty
-      if (!penerima && matchedTx.penerima) {
-        setPenerima(matchedTx.penerima);
-        filledDetails.push(`Penerima: "${matchedTx.penerima}"`);
+  // Pilih uraian dari daftar lalu arahkan kursor ke akhir teks agar langsung bisa edit/tambah kata
+  const handleSelectUraianOption = (label: string) => {
+    setUraian(label);
+    lastSelectedUraianRef.current = label;
+    setOpenUraianDropdown(false);
+    setUraianShowAllOptions(false);
+    setHighlightedUraianIdx(0);
+    suppressNextUraianFocusOpenRef.current = true;
+
+    requestAnimationFrame(() => {
+      const el = uraianInputRef.current;
+      if (el) {
+        el.focus();
+        const len = label.length;
+        el.setSelectionRange(len, len);
       }
+      setTimeout(() => {
+        suppressNextUraianFocusOpenRef.current = false;
+      }, 60);
+    });
+  };
 
-      // Autofill sub-items or nominal if not modified yet
-      if (matchedTx.subItems && matchedTx.subItems.length > 0) {
-        const isCurrentEmpty =
-          subItems.length === 0 ||
-          (subItems.length === 1 && !subItems[0].nama && subItems[0].hargaSatuan === 0);
-        if (isCurrentEmpty) {
-          setHasSubItems(true);
-          setSubItems(
-            matchedTx.subItems.map((si, i) => ({
-              ...si,
-              id: `sub-${Date.now()}-${i}-${Math.random().toString(36).substring(2, 5)}`,
-            }))
-          );
-          filledDetails.push(`${matchedTx.subItems.length} rincian belanja`);
-        }
-      } else if (!hasSubItems && manualNominal === 0) {
-        const nom =
-          matchedTx.jenis === 'PENERIMAAN'
-            ? matchedTx.penerimaan
-            : matchedTx.pengeluaran;
-        if (nom > 0) {
-          setManualNominal(nom);
-          filledDetails.push(`Nominal: ${formatRupiah(nom)}`);
-        }
-      }
-
-      if (matchedTx.metode) setMetode(matchedTx.metode);
-      if (matchedTx.jenis) setJenis(matchedTx.jenis);
-
-      if (filledDetails.length > 0) {
-        setAutoFillNotice(
-          `Ditemukan dari riwayat transaksi yang pernah dibuat. Otomatis memuat ${filledDetails.join(' & ')}.`
-        );
-      }
+  const handleToggleUraianDropdown = () => {
+    if (openUraianDropdown) {
+      setOpenUraianDropdown(false);
+      setUraianShowAllOptions(false);
+      return;
     }
+    setUraianShowAllOptions(Boolean(uraian.trim()));
+    setOpenUraianDropdown(true);
+    setHighlightedUraianIdx(0);
+    suppressNextUraianFocusOpenRef.current = true;
+    requestAnimationFrame(() => {
+      uraianInputRef.current?.focus();
+      setTimeout(() => {
+        suppressNextUraianFocusOpenRef.current = false;
+      }, 60);
+    });
   };
 
   // Sub-items calculation (preserving detected PPN/PBJT tax add-on during Edit mode)
@@ -447,36 +508,6 @@ export const TransactionModal: React.FC = () => {
     () => (hasSubItems ? formatSubItemsForDinasUraian(subItems) : ''),
     [hasSubItems, subItems]
   );
-
-  // Otomatis susun uraian Format Dinas dari Rincian Nota (Opsi B) + Nama Toko
-  useEffect(() => {
-    if (
-      autoUraianFromRincian &&
-      jenis === 'PENGELUARAN' &&
-      metode !== 'TARIK_TUNAI' &&
-      hasSubItems &&
-      subItemsSummaryText
-    ) {
-      const nextUraian = buildManualDinasUraianFromRincian({
-        subItems,
-        penerima,
-        nominal: totalNominal,
-        jenis,
-      });
-      if (nextUraian) {
-        setUraian(nextUraian);
-      }
-    }
-  }, [
-    autoUraianFromRincian,
-    jenis,
-    metode,
-    hasSubItems,
-    subItems,
-    subItemsSummaryText,
-    penerima,
-    totalNominal,
-  ]);
 
   const handleAddSubItem = () => {
     const newItem: SubItem = {
@@ -1134,39 +1165,165 @@ export const TransactionModal: React.FC = () => {
                     <label className="block text-xs font-black text-purple-950 uppercase tracking-wide">
                       Uraian Transaksi
                     </label>
-                    {history.uniqueUraian.length > 0 && (
-                      <span className="text-[11px] font-bold text-amber-600 flex items-center gap-1">
-                        <Sparkles className="w-3 h-3" />
-                        Auto-fill riwayat ({history.uniqueUraian.length})
-                      </span>
+                    <span className="text-[11px] font-semibold text-slate-500">
+                      Pilih / ketik, lalu bebas edit kata
+                    </span>
+                  </div>
+
+                  <div className="relative">
+                    <input
+                      ref={uraianInputRef}
+                      type="text"
+                      autoComplete="off"
+                      value={uraian}
+                      onFocus={() => {
+                        if (suppressNextUraianFocusOpenRef.current) {
+                          suppressNextUraianFocusOpenRef.current = false;
+                          return;
+                        }
+                        if (!uraian.trim()) {
+                          setUraianShowAllOptions(false);
+                          setOpenUraianDropdown(true);
+                          setHighlightedUraianIdx(0);
+                        }
+                      }}
+                      onBlur={() => {
+                        setTimeout(() => {
+                          setOpenUraianDropdown(false);
+                          setUraianShowAllOptions(false);
+                        }, 150);
+                      }}
+                      onKeyDown={(e) => {
+                        if (!openUraianDropdown || filteredUraianOptions.length === 0) {
+                          return;
+                        }
+                        if (e.key === 'ArrowDown') {
+                          e.preventDefault();
+                          setHighlightedUraianIdx((prev) =>
+                            prev + 1 < filteredUraianOptions.length ? prev + 1 : 0
+                          );
+                        } else if (e.key === 'ArrowUp') {
+                          e.preventDefault();
+                          setHighlightedUraianIdx((prev) =>
+                            prev - 1 >= 0 ? prev - 1 : filteredUraianOptions.length - 1
+                          );
+                        } else if (e.key === 'Enter') {
+                          const selected =
+                            filteredUraianOptions[highlightedUraianIdx] ||
+                            filteredUraianOptions[0];
+                          if (selected) {
+                            e.preventDefault();
+                            handleSelectUraianOption(selected.label);
+                          }
+                        } else if (e.key === 'Escape') {
+                          setOpenUraianDropdown(false);
+                          setUraianShowAllOptions(false);
+                        }
+                      }}
+                      onChange={(e) => handleUraianChange(e.target.value)}
+                      placeholder="Pilih atau ketik (mis: Pembelian Bahan Bangunan, Kayu, Batu, Pasir, Upah Tukang)..."
+                      className="w-full text-sm font-bold text-slate-950 bg-white border-2 border-purple-900/40 rounded-xl pl-3.5 pr-16 py-2.5 focus:border-amber-500 focus:ring-2 focus:ring-amber-400 focus:outline-hidden placeholder:text-slate-400"
+                      required
+                    />
+                    <div className="absolute inset-y-0 right-1.5 flex items-center gap-0.5">
+                      {uraian && (
+                        <button
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            setUraian('');
+                            lastSelectedUraianRef.current = '';
+                            setUraianShowAllOptions(false);
+                            setOpenUraianDropdown(true);
+                            setHighlightedUraianIdx(0);
+                            requestAnimationFrame(() => uraianInputRef.current?.focus());
+                          }}
+                          className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer"
+                          title="Kosongkan uraian"
+                          aria-label="Kosongkan uraian"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          handleToggleUraianDropdown();
+                        }}
+                        className="p-1.5 text-purple-700 hover:text-purple-950 hover:bg-purple-100 rounded-lg transition cursor-pointer"
+                        title="Tampilkan daftar pilihan uraian"
+                        aria-label="Tampilkan daftar pilihan uraian"
+                      >
+                        <ChevronDown
+                          className={`w-4 h-4 transition-transform ${
+                            openUraianDropdown ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    {openUraianDropdown && filteredUraianOptions.length > 0 && (
+                      <div className="absolute left-0 right-0 top-full mt-1 z-40 bg-white rounded-xl border-2 border-purple-400 shadow-2xl overflow-hidden">
+                        <div className="px-3 py-1.5 bg-[#220738] text-[10.5px] font-bold text-amber-300 flex items-center justify-between gap-2">
+                          <span>Pilih Uraian Transaksi (Bisa Diedit / Ditambah Kata)</span>
+                          <span className="text-purple-200 font-medium">↑↓ / Enter</span>
+                        </div>
+                        <div className="max-h-60 overflow-y-auto divide-y divide-slate-100">
+                          {filteredUraianOptions.map((opt, optIdx) => {
+                            const isHighlighted = optIdx === highlightedUraianIdx;
+                            return (
+                              <button
+                                key={`${opt.source}-${opt.label}-${optIdx}`}
+                                type="button"
+                                onMouseDown={(e) => {
+                                  e.preventDefault();
+                                  handleSelectUraianOption(opt.label);
+                                }}
+                                onMouseEnter={() => setHighlightedUraianIdx(optIdx)}
+                                className={`w-full text-left px-3 py-2 flex items-center justify-between gap-2 transition cursor-pointer ${
+                                  isHighlighted
+                                    ? 'bg-amber-50 border-l-4 border-l-amber-500'
+                                    : 'hover:bg-purple-50/70'
+                                }`}
+                              >
+                                <span className="text-xs sm:text-sm font-bold text-slate-950 truncate">
+                                  {opt.label}
+                                </span>
+                                <span
+                                  className={`text-[10px] font-black px-2 py-0.5 rounded shrink-0 ${
+                                    opt.source === 'template'
+                                      ? 'bg-purple-100 text-purple-900'
+                                      : 'bg-emerald-100 text-emerald-800'
+                                  }`}
+                                >
+                                  {opt.kategori}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
                     )}
                   </div>
-                  <input
-                    type="text"
-                    list="historical-uraian-list"
-                    value={uraian}
-                    onChange={(e) => handleUraianChange(e.target.value)}
-                    placeholder={
-                      hasSubItems
-                        ? 'Otomatis terisi dari Rincian Barang & Toko...'
-                        : 'Contoh: Belanja Semen & Kayu / Konsumsi Rapat / Upah Tukang'
-                    }
-                    className="w-full text-sm font-bold text-slate-950 bg-white border-2 border-purple-900/40 rounded-xl px-3.5 py-2.5 focus:border-amber-500 focus:ring-2 focus:ring-amber-400 focus:outline-hidden placeholder:text-slate-400"
-                    required
-                  />
-                  {history.uniqueUraian.length > 0 && !uraian && (
+
+                  {!uraian ? (
                     <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-                      {history.uniqueUraian.slice(0, 3).map((pastUraian, idx) => (
+                      {STANDARD_URAIAN_PRESETS.slice(0, 5).map((preset, idx) => (
                         <button
                           key={idx}
                           type="button"
-                          onClick={() => handleUraianChange(pastUraian)}
-                          className="text-[11px] font-bold text-purple-950 bg-amber-100 hover:bg-amber-300 px-2.5 py-0.5 rounded-lg border border-amber-300 cursor-pointer truncate max-w-xs"
+                          onClick={() => handleSelectUraianOption(preset.label)}
+                          className="text-[11px] font-bold text-purple-950 bg-amber-100 hover:bg-amber-300 px-2.5 py-0.5 rounded-lg border border-amber-300 cursor-pointer transition"
                         >
-                          {pastUraian}
+                          {preset.label}
                         </button>
                       ))}
                     </div>
+                  ) : (
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      Anda dapat langsung mengetik atau menambah kata pada uraian di atas (mis. nama barang, ukuran, atau keterangan nota).
+                    </p>
                   )}
                 </div>
 
@@ -1193,19 +1350,6 @@ export const TransactionModal: React.FC = () => {
                 {prePeriodDateWarning && (
                   <div className="p-2.5 bg-rose-50 border border-rose-300 rounded-xl text-xs font-bold text-rose-900">
                     Peringatan Periode Dana: {prePeriodDateWarning}
-                  </div>
-                )}
-
-                {autoFillNotice && (
-                  <div className="p-2 bg-amber-50 border border-amber-300 rounded-xl flex items-center justify-between gap-2 text-xs text-amber-950">
-                    <span>{autoFillNotice}</span>
-                    <button
-                      type="button"
-                      onClick={() => setAutoFillNotice(null)}
-                      className="text-[11px] font-bold text-purple-900 px-2 py-0.5 hover:bg-purple-100 rounded cursor-pointer"
-                    >
-                      Tutup
-                    </button>
                   </div>
                 )}
               </div>
@@ -1517,44 +1661,176 @@ export const TransactionModal: React.FC = () => {
                       });
                       if (next) {
                         setUraian(next);
-                        setAutoUraianFromRincian(true);
+                        lastSelectedUraianRef.current = '';
                       }
                     }}
-                    className={`text-[11px] font-black px-2.5 py-0.5 rounded-lg border transition cursor-pointer flex items-center gap-1 ${
-                      autoUraianFromRincian
-                        ? 'bg-emerald-100 text-emerald-900 border-emerald-400'
-                        : 'bg-amber-300 text-purple-950 border-amber-500 hover:bg-amber-400'
-                    }`}
+                    className="text-[11px] font-black px-2.5 py-0.5 rounded-lg border transition cursor-pointer flex items-center gap-1 bg-amber-300 text-purple-950 border-amber-500 hover:bg-amber-400"
                   >
                     <Sparkles className="w-3 h-3" />
-                    <span>
-                      {autoUraianFromRincian
-                        ? '✓ Otomatis dari Rincian & Toko'
-                        : 'Susun Uraian Format Dinas (Rincian + Toko)'}
-                    </span>
+                    <span>Susun Uraian Format Dinas (Rincian + Toko)</span>
                   </button>
                 )}
-                {history.uniqueUraian.length > 0 && (
-                  <span className="text-[11px] font-bold text-amber-600 flex items-center gap-1">
-                    <Sparkles className="w-3 h-3" />
-                    Auto-fill riwayat ({history.uniqueUraian.length})
-                  </span>
-                )}
+                <span className="text-[11px] font-semibold text-slate-500">
+                  Pilih / ketik, lalu bebas edit kata
+                </span>
               </div>
             </div>
-            <input
-              type="text"
-              list="historical-uraian-list"
-              value={uraian}
-              onChange={(e) => handleUraianChange(e.target.value)}
-              placeholder={
-                hasSubItems
-                  ? 'Otomatis terisi saat Anda mengisi Rincian Barang & Toko di bawah...'
-                  : 'Contoh: Belanja Material Pasir & Kayu / Bayar Upah Tukang Tahap 1'
-              }
-              className="w-full text-sm font-bold text-slate-950 bg-white border-2 border-purple-900/40 rounded-xl px-3.5 py-2.5 focus:border-amber-500 focus:ring-2 focus:ring-amber-400 focus:outline-hidden placeholder:text-slate-400"
-              required
-            />
+
+            <div className="relative">
+              <input
+                ref={uraianInputRef}
+                type="text"
+                autoComplete="off"
+                value={uraian}
+                onFocus={() => {
+                  if (suppressNextUraianFocusOpenRef.current) {
+                    suppressNextUraianFocusOpenRef.current = false;
+                    return;
+                  }
+                  if (!uraian.trim()) {
+                    setUraianShowAllOptions(false);
+                    setOpenUraianDropdown(true);
+                    setHighlightedUraianIdx(0);
+                  }
+                }}
+                onBlur={() => {
+                  setTimeout(() => {
+                    setOpenUraianDropdown(false);
+                    setUraianShowAllOptions(false);
+                  }, 150);
+                }}
+                onKeyDown={(e) => {
+                  if (!openUraianDropdown || filteredUraianOptions.length === 0) {
+                    return;
+                  }
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setHighlightedUraianIdx((prev) =>
+                      prev + 1 < filteredUraianOptions.length ? prev + 1 : 0
+                    );
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setHighlightedUraianIdx((prev) =>
+                      prev - 1 >= 0 ? prev - 1 : filteredUraianOptions.length - 1
+                    );
+                  } else if (e.key === 'Enter') {
+                    const selected =
+                      filteredUraianOptions[highlightedUraianIdx] ||
+                      filteredUraianOptions[0];
+                    if (selected) {
+                      e.preventDefault();
+                      handleSelectUraianOption(selected.label);
+                    }
+                  } else if (e.key === 'Escape') {
+                    setOpenUraianDropdown(false);
+                    setUraianShowAllOptions(false);
+                  }
+                }}
+                onChange={(e) => handleUraianChange(e.target.value)}
+                placeholder="Pilih atau ketik (mis: Pembelian Bahan Bangunan, Kayu, Batu, Pasir, Upah Tukang)..."
+                className="w-full text-sm font-bold text-slate-950 bg-white border-2 border-purple-900/40 rounded-xl pl-3.5 pr-16 py-2.5 focus:border-amber-500 focus:ring-2 focus:ring-amber-400 focus:outline-hidden placeholder:text-slate-400"
+                required
+              />
+              <div className="absolute inset-y-0 right-1.5 flex items-center gap-0.5">
+                {uraian && (
+                  <button
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      setUraian('');
+                      lastSelectedUraianRef.current = '';
+                      setUraianShowAllOptions(false);
+                      setOpenUraianDropdown(true);
+                      setHighlightedUraianIdx(0);
+                      requestAnimationFrame(() => uraianInputRef.current?.focus());
+                    }}
+                    className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer"
+                    title="Kosongkan uraian"
+                    aria-label="Kosongkan uraian"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    handleToggleUraianDropdown();
+                  }}
+                  className="p-1.5 text-purple-700 hover:text-purple-950 hover:bg-purple-100 rounded-lg transition cursor-pointer"
+                  title="Tampilkan daftar pilihan uraian"
+                  aria-label="Tampilkan daftar pilihan uraian"
+                >
+                  <ChevronDown
+                    className={`w-4 h-4 transition-transform ${
+                      openUraianDropdown ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {openUraianDropdown && filteredUraianOptions.length > 0 && (
+                <div className="absolute left-0 right-0 top-full mt-1 z-40 bg-white rounded-xl border-2 border-purple-400 shadow-2xl overflow-hidden">
+                  <div className="px-3 py-1.5 bg-[#220738] text-[10.5px] font-bold text-amber-300 flex items-center justify-between gap-2">
+                    <span>Pilih Uraian Transaksi (Bisa Diedit / Ditambah Kata)</span>
+                    <span className="text-purple-200 font-medium">↑↓ / Enter</span>
+                  </div>
+                  <div className="max-h-60 overflow-y-auto divide-y divide-slate-100">
+                    {filteredUraianOptions.map((opt, optIdx) => {
+                      const isHighlighted = optIdx === highlightedUraianIdx;
+                      return (
+                        <button
+                          key={`${opt.source}-${opt.label}-${optIdx}`}
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            handleSelectUraianOption(opt.label);
+                          }}
+                          onMouseEnter={() => setHighlightedUraianIdx(optIdx)}
+                          className={`w-full text-left px-3 py-2 flex items-center justify-between gap-2 transition cursor-pointer ${
+                            isHighlighted
+                              ? 'bg-amber-50 border-l-4 border-l-amber-500'
+                              : 'hover:bg-purple-50/70'
+                          }`}
+                        >
+                          <span className="text-xs sm:text-sm font-bold text-slate-950 truncate">
+                            {opt.label}
+                          </span>
+                          <span
+                            className={`text-[10px] font-black px-2 py-0.5 rounded shrink-0 ${
+                              opt.source === 'template'
+                                ? 'bg-purple-100 text-purple-900'
+                                : 'bg-emerald-100 text-emerald-800'
+                            }`}
+                          >
+                            {opt.kategori}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {!uraian ? (
+              <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                {STANDARD_URAIAN_PRESETS.slice(0, 5).map((preset, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => handleSelectUraianOption(preset.label)}
+                    className="text-[11px] font-bold text-purple-950 bg-amber-100 hover:bg-amber-300 px-2.5 py-1 rounded-lg transition border border-amber-300 cursor-pointer"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p className="text-[11px] text-slate-500 mt-1">
+                Anda dapat langsung mengetik atau menambah kata pada uraian di atas (mis. nama barang, ukuran, atau keterangan nota).
+              </p>
+            )}
 
             {/* Pilihan Jenis Biaya untuk Kolom 8 BKU */}
             {jenis === 'PENGELUARAN' && (
@@ -1592,60 +1868,6 @@ export const TransactionModal: React.FC = () => {
                     className="flex-1 min-w-[140px] text-xs font-bold text-slate-950 bg-white border border-purple-300 rounded-xl px-3 py-1.5 focus:border-amber-500 focus:outline-hidden"
                   />
                 </div>
-              </div>
-            )}
-
-            {/* Banner saat terdeteksi dan terisi otomatis dari riwayat transaksi */}
-            {autoFillNotice && (
-              <div className="mt-2 p-2.5 bg-gradient-to-r from-amber-50 to-yellow-50 border border-amber-300 rounded-xl flex items-center justify-between gap-2 shadow-xs">
-                <div className="flex items-center gap-2 text-xs text-amber-950 font-medium">
-                  <Sparkles className="w-4 h-4 text-amber-600 shrink-0" />
-                  <span>{autoFillNotice}</span>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAutoFillNotice(null);
-                      setPenerima('');
-                      setSubItems([]);
-                      setHasSubItems(false);
-                      setManualNominal(0);
-                    }}
-                    className="text-[11px] font-bold text-rose-700 hover:text-rose-900 px-2 py-0.5 hover:bg-rose-100 rounded transition cursor-pointer"
-                    title="Kosongkan penerima dan rincian otomatis"
-                  >
-                    Reset Isian
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setAutoFillNotice(null)}
-                    className="text-[11px] font-bold text-purple-900 hover:text-purple-950 px-2 py-0.5 hover:bg-purple-100 rounded transition cursor-pointer"
-                  >
-                    Tutup
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* Quick suggestion chips dari riwayat yang pernah dibuat */}
-            {history.uniqueUraian.length > 0 && !uraian && (
-              <div className="flex flex-wrap items-center gap-1.5 mt-2">
-                <span className="text-[11px] font-bold text-slate-500 flex items-center gap-1">
-                  <Sparkles className="w-3 h-3 text-amber-500" />
-                  Pernah dibuat sebelumnya:
-                </span>
-                {history.uniqueUraian.slice(0, 4).map((pastUraian, idx) => (
-                  <button
-                    key={idx}
-                    type="button"
-                    onClick={() => handleUraianChange(pastUraian)}
-                    className="text-[11px] font-bold text-purple-950 bg-amber-100 hover:bg-amber-300 hover:text-purple-950 px-2.5 py-1 rounded-lg transition border border-amber-300 cursor-pointer truncate max-w-xs"
-                    title={`Klik untuk mengisi otomatis: ${pastUraian}`}
-                  >
-                    {pastUraian}
-                  </button>
-                ))}
               </div>
             )}
           </div>
@@ -2478,14 +2700,7 @@ export const TransactionModal: React.FC = () => {
             </button>
           </div>
 
-          {/* Datalists untuk Autocomplete dari Riwayat Transaksi yang Pernah Dibuat */}
-          {history.uniqueUraian.length > 0 && (
-            <datalist id="historical-uraian-list">
-              {history.uniqueUraian.map((item, idx) => (
-                <option key={`h-u-${idx}`} value={item} />
-              ))}
-            </datalist>
-          )}
+          {/* Datalists untuk Autocomplete Penerima & Satuan Barang */}
 
           {history.uniquePenerima.length > 0 && (
             <datalist id="historical-penerima-list">

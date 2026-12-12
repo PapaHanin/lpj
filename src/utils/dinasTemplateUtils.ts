@@ -2402,5 +2402,77 @@ export function buildAutoTaxProposalForManualTx(
   };
 }
 
+export interface UraianPresetOption {
+  label: string;
+  kategori: string;
+  source: 'template' | 'riwayat';
+}
 
+export const STANDARD_URAIAN_PRESETS: UraianPresetOption[] = [
+  // Pilihan Utama (Paling Sering Dipakai)
+  { label: 'Pembelian Bahan Bangunan', kategori: 'Material Toko', source: 'template' },
+  { label: 'Pembelian Kayu', kategori: 'Material Kayu', source: 'template' },
+  { label: 'Pembelian Batu', kategori: 'Batu & Pondasi', source: 'template' },
+  { label: 'Pembelian Pasir', kategori: 'Pasir & Timbunan', source: 'template' },
+  { label: 'Upah Tukang', kategori: 'Upah Pekerja', source: 'template' },
+
+  // Material Bangunan & Konstruksi
+  { label: 'Pembelian Semen', kategori: 'Material Toko', source: 'template' },
+  { label: 'Pembelian Besi & Kawat', kategori: 'Material Toko', source: 'template' },
+  { label: 'Pembelian Baja Ringan / Rangka Atap', kategori: 'Material Toko', source: 'template' },
+  { label: 'Pembelian Batu Pondasi', kategori: 'Batu & Pondasi', source: 'template' },
+  { label: 'Pembelian Batu Bata Merah', kategori: 'Batu & Pondasi', source: 'template' },
+  { label: 'Pembelian Batako', kategori: 'Batu & Pondasi', source: 'template' },
+  { label: 'Pembelian Paving Block', kategori: 'Batu & Pondasi', source: 'template' },
+  { label: 'Pembelian Pasir Cor', kategori: 'Pasir & Timbunan', source: 'template' },
+  { label: 'Pembelian Pasir Halus', kategori: 'Pasir & Timbunan', source: 'template' },
+  { label: 'Pembelian Tanah Timbunan / Sirtu', kategori: 'Pasir & Timbunan', source: 'template' },
+  { label: 'Pembelian Seng & Atap', kategori: 'Material Toko', source: 'template' },
+  { label: 'Pembelian Cat & Finishing', kategori: 'Material Toko', source: 'template' },
+  { label: 'Pembelian Keramik & Tegel', kategori: 'Material Toko', source: 'template' },
+  { label: 'Pembelian Pipa & Sanitasi', kategori: 'Material Toko', source: 'template' },
+  { label: 'Pembelian Perlengkapan Listrik & Kunci', kategori: 'Material Toko', source: 'template' },
+  { label: 'Pembelian Kusen, Pintu & Jendela', kategori: 'Material Toko', source: 'template' },
+  { label: 'Pembelian Kaca & Aluminium', kategori: 'Material Toko', source: 'template' },
+  { label: 'Pembelian Kalsibor & Plafon', kategori: 'Material Toko', source: 'template' },
+  { label: 'Pembelian Paku, Baut & Lem', kategori: 'Material Toko', source: 'template' },
+  { label: 'Pembelian Perabot / Meubelair Sekolah', kategori: 'Perabot', source: 'template' },
+
+  // Alat Kerja & Sewa Peralatan
+  { label: 'Pembelian Alat Kerja & APD', kategori: 'Alat Kerja', source: 'template' },
+  { label: 'Sewa Peralatan / Molen / Scaffolding', kategori: 'Alat Kerja', source: 'template' },
+
+  // Upah Tukang & Tenaga Kerja
+  { label: 'Upah Kepala Tukang', kategori: 'Upah Pekerja', source: 'template' },
+  { label: 'Upah Tukang Harian', kategori: 'Upah Pekerja', source: 'template' },
+  { label: 'Pembayaran Panjar Upah Tukang', kategori: 'Upah Pekerja', source: 'template' },
+  { label: 'Pelunasan Upah Tukang', kategori: 'Upah Pekerja', source: 'template' },
+  { label: 'Pembayaran Upah Borongan', kategori: 'Upah Pekerja', source: 'template' },
+  { label: 'Upah Tukang Cat', kategori: 'Upah Pekerja', source: 'template' },
+  { label: 'Upah Tukang Listrik', kategori: 'Upah Pekerja', source: 'template' },
+  { label: 'Upah Tukang Plafon & Atap', kategori: 'Upah Pekerja', source: 'template' },
+  { label: 'Upah Pemasangan Keramik', kategori: 'Upah Pekerja', source: 'template' },
+  { label: 'Upah Pemasangan Instalasi', kategori: 'Upah Pekerja', source: 'template' },
+  { label: 'Upah Pekerja Bongkar & Pembersihan', kategori: 'Upah Pekerja', source: 'template' },
+
+  // Honorarium & Jasa Teknis
+  { label: 'Honorarium Panitia Pembangunan (P2SP)', kategori: 'Honor & Jasa', source: 'template' },
+  { label: 'Pembayaran Jasa Perencana & Pengawasan', kategori: 'Honor & Jasa', source: 'template' },
+  { label: 'Pembayaran Fasilitator Teknik', kategori: 'Honor & Jasa', source: 'template' },
+
+  // Operasional, Pengiriman & Administrasi
+  { label: 'Biaya Ongkos Angkut / Pengiriman Material', kategori: 'Operasional', source: 'template' },
+  { label: 'Pembelian Spanduk / Papan Nama Proyek', kategori: 'Operasional', source: 'template' },
+  { label: 'Pembelian Konsumsi / Nasi Dos', kategori: 'Operasional', source: 'template' },
+  { label: 'Pembelian ATK & Administrasi LPJ', kategori: 'Operasional', source: 'template' },
+  { label: 'Biaya Cetak, Dokumentasi & Penjilidan LPJ', kategori: 'Operasional', source: 'template' },
+  { label: 'Biaya Transportasi / Operasional', kategori: 'Operasional', source: 'template' },
+  { label: 'Iuran BPJS Ketenagakerjaan', kategori: 'Operasional', source: 'template' },
+
+  // Mutasi Bank & Penerimaan
+  { label: 'Penarikan Dana dari Bank ke Kas Tunai', kategori: 'Mutasi Bank', source: 'template' },
+  { label: 'Biaya Administrasi Bank', kategori: 'Operasional Bank', source: 'template' },
+  { label: 'Penerimaan Dana Bantuan DAK Fisik', kategori: 'Penerimaan', source: 'template' },
+  { label: 'Pengembalian Sisa Dana ke Kas Negara / Daerah', kategori: 'Pengembalian', source: 'template' },
+];
 
