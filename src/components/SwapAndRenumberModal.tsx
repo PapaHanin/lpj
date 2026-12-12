@@ -21,9 +21,8 @@ import { extractMonthAndYear, BULAN_LIST } from '../utils/dateUtils';
 import {
   suggestBkuForDate,
   calculateBkuShiftPreview,
-  parseBkuNumber,
-  formatBkuNumber,
 } from '../utils/bkuUtils';
+import { buildJuknisRenumberPlan } from '../utils/dinasTemplateUtils';
 
 export const SwapAndRenumberModal: React.FC = () => {
   const {
@@ -32,6 +31,7 @@ export const SwapAndRenumberModal: React.FC = () => {
     swapRenumberInitialTxIds,
     swapRenumberDefaultTab,
     transactions,
+    pajakRows,
     swapTransactionNomorBukti,
     insertAndShiftBku,
     renumberBku,
@@ -61,10 +61,13 @@ export const SwapAndRenumberModal: React.FC = () => {
   const [selectedTxBId, setSelectedTxBId] = useState<string>('');
   const [swapDates, setSwapDates] = useState<boolean>(true);
 
-  // TAB 3 (Renumber) State
-  const [prefix, setPrefix] = useState<string>('BKU ');
+  // TAB 3 (Renumber) State — Default Format Juknis Dinas Resmi
+  const [renumberMode, setRenumberMode] = useState<'juknis' | 'custom'>('juknis');
+  const [includeNonExpenses, setIncludeNonExpenses] = useState<boolean>(true);
+  const [includeTaxSetor, setIncludeTaxSetor] = useState<boolean>(true);
+  const [prefix, setPrefix] = useState<string>('KW-');
   const [startNumber, setStartNumber] = useState<number>(1);
-  const [padDigits, setPadDigits] = useState<number>(2);
+  const [padDigits, setPadDigits] = useState<number>(3);
   const [selectedMonthKey, setSelectedMonthKey] = useState<string>('ALL');
   const [onlyExpenses, setOnlyExpenses] = useState<boolean>(true);
 
@@ -194,11 +197,19 @@ export const SwapAndRenumberModal: React.FC = () => {
   // Execute Shift / Insert
   const handleExecuteShift = () => {
     if (!selectedShiftTxId) {
-      alert('Pilih transaksi yang ingin diganti atau disisipkan nomor BKU-nya.');
+      showToast({
+        type: 'warning',
+        title: 'Pilih Transaksi',
+        message: 'Pilih transaksi yang ingin diganti atau disisipkan nomor buktinya.',
+      });
       return;
     }
     if (!newBkuInput.trim()) {
-      alert('Masukkan nomor BKU baru yang diinginkan (misal: BKU 05).');
+      showToast({
+        type: 'warning',
+        title: 'Nomor Bukti Kosong',
+        message: 'Masukkan nomor bukti baru yang diinginkan (misal: KW-11-005).',
+      });
       return;
     }
 
@@ -213,7 +224,7 @@ export const SwapAndRenumberModal: React.FC = () => {
     const shiftCount = shiftPreview.shiftedCount;
     showToast({
       type: 'success',
-      title: 'Nomor BKU Berhasil Disisipkan',
+      title: 'Nomor Bukti Berhasil Disisipkan',
       message:
         shiftCount > 0
           ? `Nomor ${shiftPreview.formattedTargetNo} berhasil diterapkan pada "${shiftTargetTx?.uraian.slice(0, 25)}...", dan ${shiftCount} transaksi setelahnya otomatis digeser maju (+1).`
@@ -229,11 +240,19 @@ export const SwapAndRenumberModal: React.FC = () => {
 
   const handleExecuteSwap = () => {
     if (!selectedTxAId || !selectedTxBId) {
-      alert('Pilih dua transaksi yang ingin ditukar nomor BKU-nya.');
+      showToast({
+        type: 'warning',
+        title: 'Pilih Dua Transaksi',
+        message: 'Pilih dua transaksi yang ingin ditukar nomor buktinya.',
+      });
       return;
     }
     if (selectedTxAId === selectedTxBId) {
-      alert('Pilih dua transaksi yang berbeda.');
+      showToast({
+        type: 'warning',
+        title: 'Transaksi Sama',
+        message: 'Pilih dua transaksi yang berbeda untuk ditukar.',
+      });
       return;
     }
 
@@ -247,18 +266,31 @@ export const SwapAndRenumberModal: React.FC = () => {
 
     showToast({
       type: 'success',
-      title: 'Nomor BKU Berhasil Ditukar',
-      message: `Nomor BKU berhasil ditukar antara "${txA?.uraian.slice(0, 25)}..." (${noA} ⇄ ${noB}).`,
+      title: 'Nomor Bukti Berhasil Ditukar',
+      message: `Nomor bukti berhasil ditukar antara "${txA?.uraian.slice(0, 25)}..." (${noA} ⇄ ${noB}).`,
     });
 
     closeSwapRenumberModal();
   };
 
-  // Renumber Tab Preview
-  const renumberPreview = useMemo(() => {
+  // Juknis Mode Preview Plan
+  const juknisPlan = useMemo(
+    () =>
+      buildJuknisRenumberPlan(transactions, pajakRows, {
+        monthKey: selectedMonthKey,
+        includeNonExpenses,
+        includeTaxSetor,
+      }),
+    [transactions, pajakRows, selectedMonthKey, includeNonExpenses, includeTaxSetor]
+  );
+
+  // Custom Mode Preview
+  const customRenumberPreview = useMemo(() => {
     let counter = startNumber;
     const previewList: {
       id: string;
+      kind: 'TX' | 'SETOR';
+      prefix: string;
       tanggal: string;
       uraian: string;
       nomorLama: string;
@@ -285,6 +317,8 @@ export const SwapAndRenumberModal: React.FC = () => {
         const newNo = `${prefix}${numStr}`;
         previewList.push({
           id: tx.id,
+          kind: 'TX',
+          prefix: prefix.trim() || 'CUSTOM',
           tanggal: tx.tanggal,
           uraian: tx.uraian,
           nomorLama: tx.nomorBukti || '(Kosong)',
@@ -298,44 +332,101 @@ export const SwapAndRenumberModal: React.FC = () => {
     return previewList;
   }, [sortedTransactions, selectedMonthKey, onlyExpenses, startNumber, padDigits, prefix]);
 
+  // Unified preview rows for Tab 3
+  const activeRenumberPreview = useMemo(() => {
+    if (renumberMode === 'custom') return customRenumberPreview;
+
+    const txRows = juknisPlan.txItems.map((item) => ({
+      id: `tx-${item.id}`,
+      kind: 'TX' as const,
+      prefix: item.prefix,
+      tanggal: item.tanggal,
+      uraian: item.uraian,
+      nomorLama: item.nomorLama,
+      nomorBaru: item.nomorBaru,
+      willChange: item.willChange,
+    }));
+
+    const setorRows = juknisPlan.taxSetorItems.map((item) => ({
+      id: `tax-${item.id}`,
+      kind: 'SETOR' as const,
+      prefix: item.prefix,
+      tanggal: item.tanggal,
+      uraian: item.uraian,
+      nomorLama: item.nomorLama,
+      nomorBaru: item.nomorBaru,
+      willChange: item.willChange,
+    }));
+
+    return [...txRows, ...setorRows];
+  }, [renumberMode, customRenumberPreview, juknisPlan]);
+
+  // Prefix distribution summary for Juknis preview
+  const juknisPrefixStats = useMemo(() => {
+    const counts = new Map<string, number>();
+    juknisPlan.txItems.forEach((item) => {
+      counts.set(item.prefix, (counts.get(item.prefix) || 0) + 1);
+    });
+    juknisPlan.taxSetorItems.forEach((item) => {
+      counts.set(item.prefix, (counts.get(item.prefix) || 0) + 1);
+    });
+    return Array.from(counts.entries());
+  }, [juknisPlan]);
+
   const handleExecuteRenumber = () => {
-    if (renumberPreview.length === 0) {
-      alert('Tidak ada transaksi yang cocok untuk penomoran ulang.');
+    if (activeRenumberPreview.length === 0) {
+      showToast({
+        type: 'warning',
+        title: 'Tidak Ada Data',
+        message: 'Tidak ada transaksi yang cocok untuk penomoran ulang.',
+      });
       return;
     }
 
-    const confirmMsg = `Urutkan ulang nomor BKU untuk ${renumberPreview.length} transaksi? Penomoran akan dimulai dari "${prefix}${String(startNumber).padStart(padDigits, '0')}".`;
-    if (!window.confirm(confirmMsg)) return;
+    if (renumberMode === 'juknis') {
+      renumberBku({
+        mode: 'juknis',
+        monthKey: selectedMonthKey,
+        includeNonExpenses,
+        includeTaxSetor,
+      });
 
-    renumberBku({
-      prefix,
-      startNumber,
-      padDigits,
-      monthKey: selectedMonthKey,
-      onlyExpenses,
-    });
+      showToast({
+        type: 'success',
+        title: 'Nomor Bukti Diurutkan Sesuai Juknis',
+        message: `${juknisPlan.txItems.length} transaksi (${juknisPlan.linkedPungutanCount} pungutan pajak selaras) & ${juknisPlan.taxSetorItems.length} setoran pajak diurutkan sesuai format TF/CEK/KW/NT/SPL/BPN/BPD. Gunakan Restore jika ingin membatalkan.`,
+      });
+    } else {
+      renumberBku({
+        mode: 'custom',
+        prefix,
+        startNumber,
+        padDigits,
+        monthKey: selectedMonthKey,
+        onlyExpenses,
+      });
 
-    showToast({
-      type: 'success',
-      title: 'Nomor BKU Berhasil Diurutkan Ulang',
-      message: `Sebanyak ${renumberPreview.length} transaksi berhasil diberi nomor BKU urut otomatis dari awal sampai akhir.`,
-    });
+      showToast({
+        type: 'success',
+        title: 'Nomor Bukti Berhasil Diurutkan Ulang',
+        message: `Sebanyak ${customRenumberPreview.length} transaksi berhasil diberi nomor urut otomatis.`,
+      });
+    }
 
     closeSwapRenumberModal();
   };
 
-  // Preset: Urutkan Lintas Bulan (Agustus -> September)
+  // Preset: Urutkan Lintas Bulan sesuai Juknis Dinas
   const handlePresetCrossMonth = () => {
+    setRenumberMode('juknis');
     setSelectedMonthKey('ALL');
-    setStartNumber(1);
-    setPrefix('BKU ');
-    setPadDigits(2);
-    setOnlyExpenses(true);
+    setIncludeNonExpenses(true);
+    setIncludeTaxSetor(true);
     showToast({
       type: 'info',
-      title: 'Mode Lintas Bulan Aktif',
+      title: 'Mode Juknis Lintas Bulan Aktif',
       message:
-        'Siap mengurutkan seluruh transaksi dari bulan terawal (Agustus) hingga akhir (September) berdasarkan tanggal.',
+        'Siap mengurutkan seluruh transaksi & setor pajak dari bulan awal hingga akhir sesuai kode Juknis (TF, CEK, KW, NT, SPL, BPN, BPD).',
     });
   };
 
@@ -518,7 +609,7 @@ export const SwapAndRenumberModal: React.FC = () => {
                         setNewBkuInput(e.target.value);
                         setSuggestionNote(null);
                       }}
-                      placeholder="Contoh: BKU 05 atau 05"
+                      placeholder="Contoh: KW-11-005 atau NT-11-002"
                       className="w-full text-xs sm:text-sm font-black font-mono border-2 border-purple-900/40 rounded-lg p-2.5 bg-white text-black focus:ring-2 focus:ring-amber-400 focus:border-amber-500"
                     />
                   </div>
@@ -815,10 +906,10 @@ export const SwapAndRenumberModal: React.FC = () => {
                 <div>
                   <div className="font-black text-amber-300 text-xs flex items-center gap-1.5">
                     <Sparkles className="w-3.5 h-3.5" />
-                    <span>Mode Pintar: Urutkan Kronologis Lintas Bulan</span>
+                    <span>Mode Resmi Juknis Dinas: TF / CEK / KW / NT / SPL / BPN / BPD</span>
                   </div>
                   <p className="text-[11px] text-purple-200 mt-0.5">
-                    Otomatis menyusun urutan dari Agustus hingga September dari tanggal nota paling awal ke paling akhir.
+                    Otomatis memberi nomor bukti sesuai kategori Juknis per bulan (bukan BKU semua), sekaligus menyelaraskan pungutan &amp; setoran pajak.
                   </p>
                 </div>
                 <button
@@ -830,127 +921,267 @@ export const SwapAndRenumberModal: React.FC = () => {
                 </button>
               </div>
 
-              {/* Configuration Inputs */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Awalan / Prefix
-                  </label>
-                  <input
-                    type="text"
-                    value={prefix}
-                    onChange={(e) => setPrefix(e.target.value)}
-                    placeholder="BKU "
-                    className="w-full text-xs sm:text-sm font-mono border border-slate-300 rounded-lg p-2 bg-white text-black focus:ring-2 focus:ring-purple-600"
-                  />
-                  <span className="text-[10px] text-slate-500">Contoh: "BKU " atau "KWT "</span>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Mulai dari Angka
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    value={startNumber}
-                    onChange={(e) => setStartNumber(Math.max(1, parseInt(e.target.value, 10) || 1))}
-                    className="w-full text-xs sm:text-sm font-mono border border-slate-300 rounded-lg p-2 bg-white text-black focus:ring-2 focus:ring-purple-600"
-                  />
-                  <span className="text-[10px] text-slate-500">Standar dimulai dari 1</span>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Format Digit
-                  </label>
-                  <select
-                    value={padDigits}
-                    onChange={(e) => setPadDigits(parseInt(e.target.value, 10))}
-                    className="w-full text-xs sm:text-sm border border-slate-300 rounded-lg p-2 bg-white text-black focus:ring-2 focus:ring-purple-600"
-                  >
-                    <option value={2}>2 Digit (01, 02, 03...)</option>
-                    <option value={1}>1 Digit (1, 2, 3...)</option>
-                    <option value={3}>3 Digit (001, 002, 003...)</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* Filter Bulan & Target */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Pilihan Periode Bulan
-                  </label>
-                  <select
-                    value={selectedMonthKey}
-                    onChange={(e) => setSelectedMonthKey(e.target.value)}
-                    className="w-full text-xs sm:text-sm border border-slate-300 rounded-lg p-2 bg-white text-black focus:ring-2 focus:ring-purple-600"
-                  >
-                    <option value="ALL">Semua Bulan ({sortedTransactions.length} transaksi)</option>
-                    {availableMonths.map((m) => (
-                      <option key={m.key} value={m.key}>
-                        {m.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="flex items-center pt-5">
-                  <label className="flex items-center gap-2 cursor-pointer select-none text-xs">
-                    <input
-                      type="checkbox"
-                      checked={onlyExpenses}
-                      onChange={(e) => setOnlyExpenses(e.target.checked)}
-                      className="w-4 h-4 text-purple-900 border-slate-300 rounded focus:ring-purple-600"
-                    />
-                    <span className="font-medium text-slate-800">
-                      Hanya beri nomor pada Belanja/Pengeluaran
+              {/* Mode Selector */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setRenumberMode('juknis')}
+                  className={`text-left p-3 rounded-xl border-2 transition cursor-pointer ${
+                    renumberMode === 'juknis'
+                      ? 'border-purple-700 bg-purple-50/90 shadow-2xs'
+                      : 'border-slate-200 bg-white hover:border-purple-300'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-black text-xs text-purple-950">
+                      Format Juknis Dinas (Disarankan)
                     </span>
-                  </label>
-                </div>
+                    {renumberMode === 'juknis' && (
+                      <span className="text-[10px] font-black bg-purple-700 text-white px-2 py-0.5 rounded">
+                        Aktif
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-600 mt-1">
+                    KW / NT / SPL / TF / CEK-[MM]-[NNN] &amp; Setor Pajak BPN / BPD-[MM]-[NNN]
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setRenumberMode('custom')}
+                  className={`text-left p-3 rounded-xl border-2 transition cursor-pointer ${
+                    renumberMode === 'custom'
+                      ? 'border-purple-700 bg-purple-50/90 shadow-2xs'
+                      : 'border-slate-200 bg-white hover:border-purple-300'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-black text-xs text-slate-900">
+                      Format Custom / Prefix Manual
+                    </span>
+                    {renumberMode === 'custom' && (
+                      <span className="text-[10px] font-black bg-purple-700 text-white px-2 py-0.5 rounded">
+                        Aktif
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-600 mt-1">
+                    Gunakan satu awalan &amp; urutan angka seragam sesuai kebutuhan khusus
+                  </p>
+                </button>
               </div>
+
+              {/* Controls based on Mode */}
+              {renumberMode === 'juknis' ? (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        Pilihan Periode Bulan
+                      </label>
+                      <select
+                        value={selectedMonthKey}
+                        onChange={(e) => setSelectedMonthKey(e.target.value)}
+                        className="w-full text-xs sm:text-sm border border-slate-300 rounded-lg p-2 bg-white text-black focus:ring-2 focus:ring-purple-600"
+                      >
+                        <option value="ALL">Semua Bulan ({sortedTransactions.length} transaksi)</option>
+                        {availableMonths.map((m) => (
+                          <option key={m.key} value={m.key}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="flex flex-col justify-center gap-1.5 pt-1 sm:pt-4">
+                      <label className="flex items-center gap-2 cursor-pointer select-none text-xs">
+                        <input
+                          type="checkbox"
+                          checked={includeNonExpenses}
+                          onChange={(e) => setIncludeNonExpenses(e.target.checked)}
+                          className="w-4 h-4 text-purple-900 border-slate-300 rounded focus:ring-purple-600"
+                        />
+                        <span className="font-medium text-slate-800">
+                          Sertakan Penerimaan (TF/BKT) &amp; Tarik Tunai (CEK)
+                        </span>
+                      </label>
+
+                      <label className="flex items-center gap-2 cursor-pointer select-none text-xs">
+                        <input
+                          type="checkbox"
+                          checked={includeTaxSetor}
+                          onChange={(e) => setIncludeTaxSetor(e.target.checked)}
+                          className="w-4 h-4 text-purple-900 border-slate-300 rounded focus:ring-purple-600"
+                        />
+                        <span className="font-medium text-slate-800">
+                          Urutkan juga nomor Setor Pajak (BPN / BPD)
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Ringkasan Kode Bukti Juknis */}
+                  <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-950 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-bold">Distribusi Kode Juknis:</span>
+                      {juknisPrefixStats.map(([code, count]) => (
+                        <span
+                          key={code}
+                          className="font-mono font-bold bg-white border border-amber-300 text-purple-950 px-1.5 py-0.5 rounded"
+                        >
+                          {code}: {count}
+                        </span>
+                      ))}
+                    </div>
+                    {juknisPlan.linkedPungutanCount > 0 && (
+                      <span className="text-[11px] font-semibold text-purple-900">
+                        + {juknisPlan.linkedPungutanCount} baris pungutan pajak ikut kode KW/NT induknya
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {/* Configuration Inputs (Custom Mode) */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        Awalan / Prefix
+                      </label>
+                      <input
+                        type="text"
+                        value={prefix}
+                        onChange={(e) => setPrefix(e.target.value)}
+                        placeholder="KW-"
+                        className="w-full text-xs sm:text-sm font-mono border border-slate-300 rounded-lg p-2 bg-white text-black focus:ring-2 focus:ring-purple-600"
+                      />
+                      <span className="text-[10px] text-slate-500">Contoh: "KW-" atau "NT-"</span>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        Mulai dari Angka
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={startNumber}
+                        onChange={(e) => setStartNumber(Math.max(1, parseInt(e.target.value, 10) || 1))}
+                        className="w-full text-xs sm:text-sm font-mono border border-slate-300 rounded-lg p-2 bg-white text-black focus:ring-2 focus:ring-purple-600"
+                      />
+                      <span className="text-[10px] text-slate-500">Standar dimulai dari 1</span>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        Format Digit
+                      </label>
+                      <select
+                        value={padDigits}
+                        onChange={(e) => setPadDigits(parseInt(e.target.value, 10))}
+                        className="w-full text-xs sm:text-sm border border-slate-300 rounded-lg p-2 bg-white text-black focus:ring-2 focus:ring-purple-600"
+                      >
+                        <option value={3}>3 Digit (001, 002, 003...)</option>
+                        <option value={2}>2 Digit (01, 02, 03...)</option>
+                        <option value={1}>1 Digit (1, 2, 3...)</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Filter Bulan & Target */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 mb-1">
+                        Pilihan Periode Bulan
+                      </label>
+                      <select
+                        value={selectedMonthKey}
+                        onChange={(e) => setSelectedMonthKey(e.target.value)}
+                        className="w-full text-xs sm:text-sm border border-slate-300 rounded-lg p-2 bg-white text-black focus:ring-2 focus:ring-purple-600"
+                      >
+                        <option value="ALL">Semua Bulan ({sortedTransactions.length} transaksi)</option>
+                        {availableMonths.map((m) => (
+                          <option key={m.key} value={m.key}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="flex items-center pt-5">
+                      <label className="flex items-center gap-2 cursor-pointer select-none text-xs">
+                        <input
+                          type="checkbox"
+                          checked={onlyExpenses}
+                          onChange={(e) => setOnlyExpenses(e.target.checked)}
+                          className="w-4 h-4 text-purple-900 border-slate-300 rounded focus:ring-purple-600"
+                        />
+                        <span className="font-medium text-slate-800">
+                          Hanya beri nomor pada Belanja/Pengeluaran
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+                </>
+              )}
 
               {/* Preview Table */}
               <div className="border border-slate-300 rounded-xl overflow-hidden">
                 <div className="bg-slate-100 p-2.5 border-b border-slate-200 flex justify-between items-center text-xs font-bold text-slate-800">
-                  <span>Pratinjau Urutan ({renumberPreview.length} Transaksi)</span>
+                  <span>Pratinjau Urutan ({activeRenumberPreview.length} Baris)</span>
                   <span className="text-[11px] text-purple-900 font-bold">
-                    {renumberPreview.filter((p) => p.willChange).length} nomor akan diperbarui
+                    {activeRenumberPreview.filter((p) => p.willChange).length} nomor akan diperbarui
                   </span>
                 </div>
-                <div className="max-h-48 overflow-y-auto">
+                <div className="max-h-52 overflow-y-auto">
                   <table className="w-full text-xs text-left">
                     <thead className="bg-slate-50 text-slate-700 border-b border-slate-200 text-[11px] sticky top-0">
                       <tr>
-                        <th className="py-1.5 px-3">No</th>
-                        <th className="py-1.5 px-3">Tanggal</th>
-                        <th className="py-1.5 px-3">Uraian Transaksi</th>
-                        <th className="py-1.5 px-3 text-center">Nomor Lama</th>
-                        <th className="py-1.5 px-3 text-center font-bold text-purple-950">
+                        <th className="py-1.5 px-2.5">No</th>
+                        <th className="py-1.5 px-2.5">Tanggal</th>
+                        <th className="py-1.5 px-2.5">Kode</th>
+                        <th className="py-1.5 px-2.5">Uraian</th>
+                        <th className="py-1.5 px-2.5 text-center">Nomor Lama</th>
+                        <th className="py-1.5 px-2.5 text-center font-bold text-purple-950">
                           Nomor Baru
                         </th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {renumberPreview.map((item, idx) => (
+                      {activeRenumberPreview.map((item, idx) => (
                         <tr
                           key={item.id}
                           className={`hover:bg-slate-50 transition ${
                             item.willChange ? 'bg-amber-50/40' : ''
                           }`}
                         >
-                          <td className="py-1.5 px-3 text-slate-500 font-mono">{idx + 1}</td>
-                          <td className="py-1.5 px-3 text-slate-600 whitespace-nowrap">
+                          <td className="py-1.5 px-2.5 text-slate-500 font-mono">{idx + 1}</td>
+                          <td className="py-1.5 px-2.5 text-slate-600 whitespace-nowrap">
                             {item.tanggal}
                           </td>
-                          <td className="py-1.5 px-3 font-medium text-slate-800 truncate max-w-[180px]">
+                          <td className="py-1.5 px-2.5 whitespace-nowrap">
+                            <span
+                              className={`text-[10px] font-black font-mono px-1.5 py-0.5 rounded ${
+                                item.kind === 'SETOR'
+                                  ? 'bg-emerald-100 text-emerald-900'
+                                  : item.prefix === 'KW'
+                                    ? 'bg-purple-100 text-purple-900'
+                                    : item.prefix === 'NT'
+                                      ? 'bg-amber-100 text-amber-900'
+                                      : 'bg-sky-100 text-sky-900'
+                              }`}
+                            >
+                              {item.prefix}
+                            </span>
+                          </td>
+                          <td className="py-1.5 px-2.5 font-medium text-slate-800 truncate max-w-[160px]">
                             {item.uraian}
                           </td>
-                          <td className="py-1.5 px-3 text-center font-mono text-slate-500">
+                          <td className="py-1.5 px-2.5 text-center font-mono text-slate-500 whitespace-nowrap">
                             {item.nomorLama}
                           </td>
-                          <td className="py-1.5 px-3 text-center font-mono font-bold text-purple-900">
+                          <td className="py-1.5 px-2.5 text-center font-mono font-bold text-purple-900 whitespace-nowrap">
                             {item.nomorBaru}
                           </td>
                         </tr>
@@ -965,10 +1196,10 @@ export const SwapAndRenumberModal: React.FC = () => {
                 <div>
                   <div className="flex items-center gap-1.5 font-black text-xs text-purple-950">
                     <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-                    <span>Sinkronisasi Kronologis Tanggal & Nomor BKU</span>
+                    <span>Sinkronisasi Kronologis Tanggal &amp; Nomor Bukti</span>
                   </div>
                   <p className="text-[11px] text-slate-600 mt-0.5">
-                    Otomatis merapikan semua tanggal transaksi agar urutan tanggal dan nomor BKU selaras secara bertahap tanpa tanggal yang mundur.
+                    Otomatis merapikan semua tanggal transaksi agar urutan tanggal dan nomor bukti selaras secara bertahap tanpa tanggal yang mundur.
                   </p>
                 </div>
                 <button
@@ -978,12 +1209,12 @@ export const SwapAndRenumberModal: React.FC = () => {
                     showToast({
                       type: 'success',
                       title: 'Tanggal & Urutan Diselaraskan',
-                      message: 'Semua tanggal transaksi berhasil diselaraskan mengikuti urutan nomor BKU!',
+                      message: 'Semua tanggal transaksi berhasil diselaraskan mengikuti urutan kronologis!',
                     });
                   }}
                   className="shrink-0 px-3 py-1.5 bg-white border border-purple-300 hover:bg-purple-100 text-purple-900 font-bold text-xs rounded-lg transition shadow-2xs cursor-pointer"
                 >
-                  ⚡ Selaraskan Tanggal Semua BKU
+                  ⚡ Selaraskan Tanggal
                 </button>
               </div>
             </div>
@@ -1032,11 +1263,13 @@ export const SwapAndRenumberModal: React.FC = () => {
             <button
               type="button"
               onClick={handleExecuteRenumber}
-              disabled={renumberPreview.length === 0}
+              disabled={activeRenumberPreview.length === 0}
               className="flex items-center gap-1.5 bg-gradient-to-r from-purple-900 to-purple-800 hover:from-purple-800 hover:to-purple-700 text-amber-300 text-xs sm:text-sm font-black px-5 py-2.5 rounded-xl shadow-md transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer active:scale-95 border border-amber-400/40"
             >
               <Sparkles className="w-4 h-4 text-amber-400" />
-              <span>Terapkan Penomoran Baru ({renumberPreview.length} Item)</span>
+              <span>
+                Terapkan Penomoran {renumberMode === 'juknis' ? 'Juknis' : 'Baru'} ({activeRenumberPreview.length} Item)
+              </span>
             </button>
           )}
         </div>

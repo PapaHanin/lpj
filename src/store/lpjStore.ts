@@ -66,6 +66,7 @@ import {
   canonicalJenisPajak,
 } from '../utils/pajakUtils';
 import {
+  buildJuknisRenumberPlan,
   buildUpdatedLinkedPajakUraian,
   formatSubItemsForDinasUraian,
   getNextDinasBuktiNumber,
@@ -223,11 +224,14 @@ interface LpjState {
   }) => void;
   harmonizeAllBkuDates: () => void;
   renumberBku: (params?: {
+    mode?: 'juknis' | 'custom';
     prefix?: string;
     startNumber?: number;
     padDigits?: number;
     monthKey?: string;
     onlyExpenses?: boolean;
+    includeNonExpenses?: boolean;
+    includeTaxSetor?: boolean;
   }) => void;
   openSwapRenumberModal: (
     txIdA?: string,
@@ -2502,10 +2506,11 @@ export const useLpjStore = create<LpjState>()(
           }
 
           const targetNum = parsed.num;
-          const prefix = parsed.prefix || 'BKU ';
+          const prefix = parsed.prefix || 'KW-';
           const padLength = Math.max(parsed.padLength, 2);
           const suffix = parsed.suffix || '';
           const formattedTargetNo = formatBkuNumber(targetNum, prefix, padLength, suffix);
+          const isJuknisPrefix = /^[A-Za-z0-9]+-\d{2}-$/.test(prefix);
 
           let updatedList = state.transactions.map((t) => {
             if (t.id === targetTxId) {
@@ -2513,7 +2518,11 @@ export const useLpjStore = create<LpjState>()(
             }
             if (shiftSubsequent) {
               const p = parseBkuNumber(t.nomorBukti || '');
-              if (p && p.num >= targetNum) {
+              if (
+                p &&
+                p.num >= targetNum &&
+                (!isJuknisPrefix || (p.prefix || '').toUpperCase() === prefix.toUpperCase())
+              ) {
                 const nextNum = p.num + 1;
                 const nextNo = formatBkuNumber(
                   nextNum,
@@ -2601,10 +2610,58 @@ export const useLpjStore = create<LpjState>()(
 
       renumberBku: (params) =>
         set((state) => {
-          const prefix = params?.prefix !== undefined ? params.prefix : 'BKU ';
+          const mode = params?.mode || 'juknis';
+          const monthKey = params?.monthKey || 'ALL';
+          // Pastikan linkedTxId baris pajak lama sudah tertaut sebelum nomor bukti transaksi diubah
+          const preSyncedPajak = syncLinkedTaxMetadataWithTransactions(
+            state.transactions,
+            state.pajakRows
+          );
+
+          if (mode === 'juknis') {
+            const includeNonExpenses =
+              params?.includeNonExpenses !== undefined
+                ? params.includeNonExpenses
+                : params?.onlyExpenses !== undefined
+                  ? !params.onlyExpenses
+                  : true;
+            const includeTaxSetor = params?.includeTaxSetor !== false;
+
+            const plan = buildJuknisRenumberPlan(state.transactions, preSyncedPajak, {
+              monthKey,
+              includeNonExpenses,
+              includeTaxSetor,
+            });
+
+            const newTransactions = sortTransactionsChronologically(
+              state.transactions.map((tx) => {
+                const mapped = plan.txMap.get(tx.id);
+                return mapped ? { ...tx, nomorBukti: mapped } : tx;
+              })
+            );
+
+            const updatedPajakBase = preSyncedPajak.map((p) => {
+              const mappedSetor = plan.taxSetorMap.get(p.id);
+              return mappedSetor ? { ...p, nomorBukti: mappedSetor } : p;
+            });
+
+            return {
+              undoSnapshots: pushUndoSnapshot(
+                state,
+                'Urutkan Ulang Nomor Bukti (Format Juknis)'
+              ),
+              redoSnapshots: [],
+              transactions: newTransactions,
+              pajakRows: syncLinkedTaxMetadataWithTransactions(
+                newTransactions,
+                updatedPajakBase
+              ),
+            };
+          }
+
+          const prefix = params?.prefix !== undefined ? params.prefix : 'KW-';
           const startNumber = params?.startNumber !== undefined ? params.startNumber : 1;
-          const padDigits = params?.padDigits !== undefined ? params.padDigits : 2;
-          const monthKey = params?.monthKey;
+          const padDigits = params?.padDigits !== undefined ? params.padDigits : 3;
           const onlyExpenses = params?.onlyExpenses !== false;
 
           let counter = startNumber;
@@ -2643,12 +2700,12 @@ export const useLpjStore = create<LpjState>()(
           );
 
           return {
-            undoSnapshots: pushUndoSnapshot(state, 'Urutkan Ulang Nomor BKU'),
+            undoSnapshots: pushUndoSnapshot(state, 'Urutkan Ulang Nomor Bukti'),
             redoSnapshots: [],
             transactions: newTransactions,
             pajakRows: syncLinkedTaxMetadataWithTransactions(
               newTransactions,
-              state.pajakRows
+              preSyncedPajak
             ),
           };
         }),

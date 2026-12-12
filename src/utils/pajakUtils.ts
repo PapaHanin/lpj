@@ -1398,7 +1398,7 @@ export function groupPajakRowsByMonthlyBooks(
     const txSeqById = new Map<string, number>();
     const txOrderById = new Map<string, number>();
     (transactions || []).forEach((tx, idx) => {
-      const m = (tx.nomorBukti || '').match(/(\d+)/);
+      const m = (tx.nomorBukti || '').match(/(\d+)$/) || (tx.nomorBukti || '').match(/(\d+)/);
       txSeqById.set(tx.id, m ? parseInt(m[1], 10) : 999000 + idx);
       txOrderById.set(tx.id, idx);
     });

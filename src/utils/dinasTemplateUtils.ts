@@ -11,8 +11,9 @@ import {
   extractMonthAndYear,
   formatToShortSlashDate,
   formatToSlashDate,
+  indonesianDateToIso,
 } from './dateUtils';
-import { isTarikTunaiOrSp2d } from './calculations';
+import { isTarikTunaiOrSp2d, sortTransactionsChronologically } from './calculations';
 import {
   canonicalJenisPajak,
   detectHonorP2spTaxProfile,
@@ -20,7 +21,7 @@ import {
   isPasirOrBatuItem,
 } from './pajakUtils';
 
-export type DinasBuktiPrefix = 'TF' | 'CEK' | 'KW' | 'NT' | 'SPL' | 'BPN' | 'BPD';
+export type DinasBuktiPrefix = 'TF' | 'CEK' | 'BKT' | 'KW' | 'NT' | 'SPL' | 'BPN' | 'BPD';
 
 export interface DinasTemplateDefinition {
   id: DinasTemplateKategori;
@@ -1793,7 +1794,7 @@ export function inferSmartManualMeta(params: {
       categoryKind: 'KONSUMSI_PBJT',
       reasonLabel: 'Konsumsi / Rapat — otomatis dikenakan PBJT 10%',
       taxableNominal: nominal,
-      suggestedPrefix,
+      suggestedPrefix: 'KW',
     };
   }
 
@@ -2475,4 +2476,265 @@ export const STANDARD_URAIAN_PRESETS: UraianPresetOption[] = [
   { label: 'Penerimaan Dana Bantuan DAK Fisik', kategori: 'Penerimaan', source: 'template' },
   { label: 'Pengembalian Sisa Dana ke Kas Negara / Daerah', kategori: 'Pengembalian', source: 'template' },
 ];
+
+export type JuknisTxPrefix = 'TF' | 'CEK' | 'BKT' | 'SPL' | 'KW' | 'NT';
+
+export function getMonthKeyFromTanggal(tanggal?: string): string {
+  const my = extractMonthAndYear(tanggal || '');
+  const monthName = my?.month || 'Agustus';
+  const year = my?.year || 2026;
+  const monthIdx = BULAN_LIST.findIndex((m) => m.toLowerCase() === monthName.toLowerCase());
+  const padMonth = String(monthIdx >= 0 ? monthIdx + 1 : 8).padStart(2, '0');
+  return `${year}-${padMonth}`;
+}
+
+/**
+ * Menentukan kode awalan nomor bukti resmi Juknis Dinas untuk satu transaksi:
+ * - CEK : Tarik Tunai dari Bank ke Kas Tunai
+ * - TF  : Penerimaan Dana Bantuan via Bank
+ * - BKT : Penerimaan Kas Tunai
+ * - SPL : Belanja via SIPLah
+ * - KW  : Kwitansi Belanja Material (> 2Jt / berpajak), Konsumsi PBJT, Jasa/Sewa/Honor/Upah
+ * - NT  : Nota Belanja Kecil (<= Rp2.000.000 & bebas pungut pajak)
+ */
+export function resolveJuknisBuktiPrefixForTx(
+  tx: Transaction,
+  hasLinkedTax: boolean = false
+): JuknisTxPrefix {
+  if (isTarikTunaiOrSp2d(tx) || tx.templateKategori === 'tarik_tunai') {
+    return 'CEK';
+  }
+
+  const isInflow =
+    tx.jenis === 'PENERIMAAN' || ((tx.penerimaan || 0) > 0 && (tx.pengeluaran || 0) === 0);
+  if (isInflow) {
+    return tx.metode === 'BANK' ? 'TF' : 'BKT';
+  }
+
+  const uLower = (tx.uraian || '').toLowerCase();
+  if (tx.templateKategori === 'belanja_siplah' || uLower.includes('siplah')) {
+    return 'SPL';
+  }
+
+  if (tx.templateKategori === 'nota_kecil') {
+    return 'NT';
+  }
+
+  if (
+    tx.templateKategori === 'belanja_material_pajak' ||
+    tx.templateKategori === 'konsumsi_rapat' ||
+    tx.templateKategori === 'jasa_perencana' ||
+    tx.templateKategori === 'upah_tukang_periode' ||
+    tx.templateKategori === 'upah_harian'
+  ) {
+    return 'KW';
+  }
+
+  if (hasLinkedTax) {
+    return 'KW';
+  }
+
+  const nominal = tx.pengeluaran || tx.penerimaan || 0;
+  const meta = inferSmartManualMeta({
+    uraian: tx.uraian || '',
+    nominal,
+    metode: tx.metode,
+    jenis: tx.jenis,
+    subItems: tx.subItems,
+  });
+
+  if (meta.categoryKind === 'SIPLAH') return 'SPL';
+  if (
+    meta.categoryKind === 'KONSUMSI_PBJT' ||
+    meta.categoryKind === 'JASA_PPH4' ||
+    meta.categoryKind === 'SEWA_PPH23' ||
+    meta.categoryKind === 'BORONGAN_PPH4' ||
+    meta.categoryKind === 'HONOR_PPH21' ||
+    meta.categoryKind === 'HONOR_BEBAS' ||
+    meta.categoryKind === 'UPAH' ||
+    meta.categoryKind === 'MATERIAL_PPN'
+  ) {
+    return 'KW';
+  }
+
+  if (nominal > 2_000_000) return 'KW';
+  if (meta.suggestedPrefix === 'KW') return 'KW';
+  return 'NT';
+}
+
+export interface JuknisRenumberTxItem {
+  id: string;
+  tanggal: string;
+  uraian: string;
+  prefix: JuknisTxPrefix;
+  nomorLama: string;
+  nomorBaru: string;
+  willChange: boolean;
+}
+
+export interface JuknisRenumberTaxItem {
+  id: string;
+  tanggal: string;
+  uraian: string;
+  prefix: 'BPN' | 'BPD';
+  nomorLama: string;
+  nomorBaru: string;
+  willChange: boolean;
+}
+
+export interface JuknisRenumberPlan {
+  txItems: JuknisRenumberTxItem[];
+  taxSetorItems: JuknisRenumberTaxItem[];
+  txMap: Map<string, string>;
+  taxSetorMap: Map<string, string>;
+  linkedPungutanCount: number;
+}
+
+export interface BuildJuknisRenumberOptions {
+  monthKey?: string;
+  includeNonExpenses?: boolean;
+  includeTaxSetor?: boolean;
+}
+
+/**
+ * Menyusun rencana penomoran ulang kronologis sesuai Format Juknis Dinas:
+ * [PREFIX]-[MM]-[NNN] per jenis bukti & bulan (TF, CEK, BKT, SPL, KW, NT, BPN, BPD).
+ */
+export function buildJuknisRenumberPlan(
+  transactions: Transaction[],
+  pajakRows: PajakRowItem[] = [],
+  options: BuildJuknisRenumberOptions = {}
+): JuknisRenumberPlan {
+  const monthKey = options.monthKey || 'ALL';
+  const includeNonExpenses = options.includeNonExpenses !== false;
+  const includeTaxSetor = options.includeTaxSetor !== false;
+
+  // Kumpulkan transaksi mana yang memiliki baris pungutan/potongan pajak
+  const txIdsWithTax = new Set<string>();
+  const txNoWithTax = new Set<string>();
+  (pajakRows || []).forEach((p) => {
+    const isPungutanOrNihil =
+      Boolean(p.isTaxRow) && ((p.penerimaan || 0) > 0 || Boolean(p.isNihilTax));
+    if (!isPungutanOrNihil) return;
+    if (p.linkedTxId) txIdsWithTax.add(p.linkedTxId);
+    if (p.nomorBukti && p.nomorBukti.trim()) txNoWithTax.add(p.nomorBukti.trim());
+  });
+
+  const sortedTxs = sortTransactionsChronologically(transactions || []);
+  const txCounters = new Map<string, number>();
+  const txItems: JuknisRenumberTxItem[] = [];
+  const txMap = new Map<string, string>();
+  const txOrderIndex = new Map<string, number>();
+
+  sortedTxs.forEach((tx, idx) => {
+    txOrderIndex.set(tx.id, idx);
+
+    if (monthKey !== 'ALL' && getMonthKeyFromTanggal(tx.tanggal) !== monthKey) {
+      return;
+    }
+
+    const isExpense = (tx.pengeluaran || 0) > 0 && !isTarikTunaiOrSp2d(tx);
+    if (!includeNonExpenses && !isExpense) {
+      return;
+    }
+
+    const hasLinkedTax =
+      txIdsWithTax.has(tx.id) ||
+      Boolean(tx.nomorBukti && txNoWithTax.has(tx.nomorBukti.trim()));
+    const prefix = resolveJuknisBuktiPrefixForTx(tx, hasLinkedTax);
+    const { mm } = getMonthTwoDigitAndYearTwoDigit(tx.tanggal);
+    const counterKey = `${prefix}-${mm}`;
+    const nextSeq = (txCounters.get(counterKey) || 0) + 1;
+    txCounters.set(counterKey, nextSeq);
+
+    const newNo = `${prefix}-${mm}-${String(nextSeq).padStart(3, '0')}`;
+    const oldNo = tx.nomorBukti || '';
+
+    txItems.push({
+      id: tx.id,
+      tanggal: tx.tanggal,
+      uraian: tx.uraian,
+      prefix,
+      nomorLama: oldNo || '(Kosong)',
+      nomorBaru: newNo,
+      willChange: oldNo.trim() !== newNo,
+    });
+    txMap.set(tx.id, newNo);
+  });
+
+  // Hitung berapa baris pungutan/potongan pajak yang ikut terbarui mengikuti nomor induk KW/NT
+  const linkedPungutanCount = (pajakRows || []).filter((p) => {
+    const isPungutanOrNihil =
+      Boolean(p.isTaxRow) && ((p.penerimaan || 0) > 0 || Boolean(p.isNihilTax));
+    if (!isPungutanOrNihil) return false;
+    if (p.linkedTxId && txMap.has(p.linkedTxId)) return true;
+    return false;
+  }).length;
+
+  // Susun rencana penomoran ulang Setor Pajak (BPN / BPD)
+  const taxSetorItems: JuknisRenumberTaxItem[] = [];
+  const taxSetorMap = new Map<string, string>();
+
+  if (includeTaxSetor && Array.isArray(pajakRows) && pajakRows.length > 0) {
+    const setorRows = pajakRows
+      .map((p, origIdx) => ({ p, origIdx }))
+      .filter(({ p }) => Boolean(p.isTaxRow) && (p.pengeluaran || 0) > 0 && (p.penerimaan || 0) === 0);
+
+    setorRows.sort((a, b) => {
+      const isoA = indonesianDateToIso(a.p.tanggal) || '9999-99-99';
+      const isoB = indonesianDateToIso(b.p.tanggal) || '9999-99-99';
+      if (isoA !== isoB) return isoA.localeCompare(isoB);
+
+      const parentRankA = a.p.linkedTxId ? (txOrderIndex.get(a.p.linkedTxId) ?? 999999) : 999999;
+      const parentRankB = b.p.linkedTxId ? (txOrderIndex.get(b.p.linkedTxId) ?? 999999) : 999999;
+      if (parentRankA !== parentRankB) return parentRankA - parentRankB;
+
+      const seqMatchA = (a.p.nomorBukti || '').match(/(\d+)$/);
+      const seqMatchB = (b.p.nomorBukti || '').match(/(\d+)$/);
+      const seqA = seqMatchA ? parseInt(seqMatchA[1], 10) : 999999;
+      const seqB = seqMatchB ? parseInt(seqMatchB[1], 10) : 999999;
+      if (seqA !== seqB) return seqA - seqB;
+
+      return a.origIdx - b.origIdx;
+    });
+
+    const setorCounters = new Map<string, number>();
+    setorRows.forEach(({ p }) => {
+      if (monthKey !== 'ALL' && getMonthKeyFromTanggal(p.tanggal) !== monthKey) {
+        return;
+      }
+
+      const jp = canonicalJenisPajak(p.jenisPajak, p.uraian);
+      const isDaerah =
+        jp === 'DAERAH' || /pbjt|pajak\s+daerah/i.test(p.uraian || '');
+      const prefix: 'BPN' | 'BPD' = isDaerah ? 'BPD' : 'BPN';
+      const { mm } = getMonthTwoDigitAndYearTwoDigit(p.tanggal);
+      const counterKey = `${prefix}-${mm}`;
+      const nextSeq = (setorCounters.get(counterKey) || 0) + 1;
+      setorCounters.set(counterKey, nextSeq);
+
+      const newNo = `${prefix}-${mm}-${String(nextSeq).padStart(3, '0')}`;
+      const oldNo = p.nomorBukti || '';
+
+      taxSetorItems.push({
+        id: p.id,
+        tanggal: p.tanggal,
+        uraian: p.uraian,
+        prefix,
+        nomorLama: oldNo || '(Kosong)',
+        nomorBaru: newNo,
+        willChange: oldNo.trim() !== newNo,
+      });
+      taxSetorMap.set(p.id, newNo);
+    });
+  }
+
+  return {
+    txItems,
+    taxSetorItems,
+    txMap,
+    taxSetorMap,
+    linkedPungutanCount,
+  };
+}
 

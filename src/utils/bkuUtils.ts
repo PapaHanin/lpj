@@ -55,10 +55,14 @@ export function suggestBkuForDate(
   const suggestedNum = maxNumBefore + 1;
   const suggestedNo = formatBkuNumber(suggestedNum, detectedPrefix, detectedPad);
 
-  // Check if this number is already used by an existing transaction (e.g. in September or later in August)
+  const isJuknisPrefix = /^[A-Za-z0-9]+-\d{2}-$/.test(detectedPrefix);
   const existingWithSameOrHigher = validTxs.filter((t) => {
     const parsed = parseBkuNumber(t.nomorBukti || '');
-    return parsed && parsed.num >= suggestedNum;
+    if (!parsed) return false;
+    if (isJuknisPrefix && (parsed.prefix || '').toUpperCase() !== detectedPrefix.toUpperCase()) {
+      return false;
+    }
+    return parsed.num >= suggestedNum;
   });
 
   const conflictsWithExisting = existingWithSameOrHigher.some((t) => {
@@ -125,11 +129,12 @@ export function calculateBkuShiftPreview(
     };
   }
 
-  const prefix = parsedInput.prefix || 'BKU ';
+  const prefix = parsedInput.prefix || 'KW-';
   const padLength = Math.max(parsedInput.padLength, 2);
   const suffix = parsedInput.suffix || '';
   const targetNum = parsedInput.num;
   const formattedTargetNo = formatBkuNumber(targetNum, prefix, padLength, suffix);
+  const isJuknisPrefix = /^[A-Za-z0-9]+-\d{2}-$/.test(prefix);
 
   const previewList: ShiftPreviewItem[] = [];
   const otherTxs = transactions.filter((t) => t.id !== targetTxId);
@@ -137,7 +142,11 @@ export function calculateBkuShiftPreview(
   // Check collision if shiftSubsequent is false
   const hasCollisionWithoutShift = otherTxs.some((t) => {
     const p = parseBkuNumber(t.nomorBukti || '');
-    return p && p.num === targetNum;
+    if (!p) return false;
+    if (isJuknisPrefix && (p.prefix || '').toUpperCase() !== prefix.toUpperCase()) {
+      return false;
+    }
+    return p.num === targetNum;
   });
 
   // Target item
@@ -161,7 +170,11 @@ export function calculateBkuShiftPreview(
 
     sortedOthers.forEach((t) => {
       const p = parseBkuNumber(t.nomorBukti || '');
-      if (p && p.num >= targetNum) {
+      if (
+        p &&
+        p.num >= targetNum &&
+        (!isJuknisPrefix || (p.prefix || '').toUpperCase() === prefix.toUpperCase())
+      ) {
         const nextNum = p.num + 1;
         const newNo = formatBkuNumber(nextNum, p.prefix || prefix, Math.max(p.padLength, padLength), p.suffix);
         shiftedCount++;
