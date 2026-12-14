@@ -1693,6 +1693,98 @@ export function computeSubItemTaxAddonAmount(
   };
 }
 
+export function resolveRecommendedSubItemTaxAddonMode(params: {
+  uraian: string;
+  subItems: SubItem[];
+  linkedPajakRows?: PajakRowItem[];
+}): {
+  mode: SubItemTaxAddonMode;
+  reason: string;
+  pajakLabel: string;
+} {
+  const { uraian, subItems, linkedPajakRows = [] } = params;
+  const uLower = (uraian || '').toLowerCase();
+
+  if (
+    uLower.includes('siplah') ||
+    uLower.includes('tidak dipungut pajak oleh sekolah')
+  ) {
+    return {
+      mode: 'NONE',
+      reason: 'Belanja SIPLah bebas pungut pajak',
+      pajakLabel: 'Bebas Pajak (0%)',
+    };
+  }
+
+  const hasLinkedPbjt = linkedPajakRows.some((r) => {
+    const jp = canonicalJenisPajak(r.jenisPajak, r.uraian);
+    return jp === 'DAERAH' || /pbjt|pajak\s+daerah/i.test(r.uraian || '');
+  });
+
+  if (
+    hasLinkedPbjt ||
+    /\b(?:konsumsi|pbjt|makan\s+dan\s+minum|snack|katering|catering)\b/i.test(uLower)
+  ) {
+    return {
+      mode: 'PBJT_10',
+      reason: 'Konsumsi / Rapat — PBJT 10% dihitung ulang dari total rincian saat ini',
+      pajakLabel: 'PBJT 10%',
+    };
+  }
+
+  const honorProfile = detectHonorP2spTaxProfile(uraian || '');
+  if (
+    honorProfile.matched ||
+    /\b(?:perencana|pengawas|konsultan|upah|tukang|pekerja|mandor|sewa|borongan|fasilitator|narasumber)\b/i.test(
+      uLower
+    )
+  ) {
+    return {
+      mode: 'NONE',
+      reason: 'Jasa / Upah / Sewa tidak menambah PPN di atas total rincian nota',
+      pajakLabel: 'Total Nota Saja',
+    };
+  }
+
+  const subItemsTotal = subItems.reduce((acc, it) => acc + (it.subtotal || 0), 0);
+  let taxableDppTotal = 0;
+  subItems.forEach((sub) => {
+    const isExempt =
+      isPasirOrBatuItem(sub.nama || '') || /upah|tukang|ongkos/i.test(sub.nama || '');
+    if (!isExempt) {
+      taxableDppTotal += sub.subtotal || 0;
+    }
+  });
+
+  if (subItemsTotal <= 0 || taxableDppTotal <= 0) {
+    return {
+      mode: 'NONE',
+      reason: 'Seluruh item adalah pasir / batu / upah yang bebas PPN & PPh 22',
+      pajakLabel: 'Bebas Pajak (0%)',
+    };
+  }
+
+  if (taxableDppTotal <= 2_000_000) {
+    return {
+      mode: 'NONE',
+      reason: 'DPP item kena pajak ≤ Rp2.000.000 — otomatis bebas PPN & PPh 22',
+      pajakLabel: 'Bebas Pajak (≤ Rp2 Jt)',
+    };
+  }
+
+  const mode: SubItemTaxAddonMode =
+    taxableDppTotal === subItemsTotal ? 'PPN_11_ALL' : 'PPN_11_TAXABLE';
+
+  return {
+    mode,
+    reason:
+      mode === 'PPN_11_ALL'
+        ? 'PPN 11% dihitung ulang dari seluruh rincian nota terbaru'
+        : 'PPN 11% dihitung ulang hanya dari item material kena pajak (pasir/batu/upah dikecualikan)',
+    pajakLabel: 'PPN 11%',
+  };
+}
+
 export function syncDppAmountInUraian(uraian: string, newDpp: number): string {
   if (!uraian || newDpp <= 0) return uraian;
   if (!/\(DPP\s+Rp[\d.]+/i.test(uraian)) return uraian;

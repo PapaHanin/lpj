@@ -2232,8 +2232,11 @@ export const useLpjStore = create<LpjState>()(
             const uraianOrTokoChanged =
               (targetOld?.uraian || '') !== (targetNew.uraian || '') ||
               (targetOld?.penerima || '') !== (targetNew.penerima || '');
+            const subItemsChanged =
+              JSON.stringify(targetOld?.subItems || []) !==
+              JSON.stringify(targetNew.subItems || []);
             const detectedTaxes =
-              nominalChanged || uraianOrTokoChanged
+              nominalChanged || uraianOrTokoChanged || subItemsChanged
                 ? detectTaxForTransaction(targetNew)
                 : [];
 
@@ -2253,7 +2256,7 @@ export const useLpjStore = create<LpjState>()(
                 };
 
                 // Untuk pungutan pajak yang masih BELUM disetor (atau baris setornya sudah dihapus/dibatalkan),
-                // ikut sesuaikan/hapus pajaknya jika nominal atau jenis transaksi induk berubah.
+                // ikut sesuaikan/hapus pajaknya jika nominal, rincian item, atau jenis transaksi induk berubah.
                 const hasSetor =
                   p.statusSetor === 'SUDAH' && hasActiveSetorPartnerForPungutan(p, state.pajakRows);
                 if (
@@ -2266,7 +2269,7 @@ export const useLpjStore = create<LpjState>()(
                   hasPaidTaxNominalWarning = true;
                 }
                 if (
-                  (nominalChanged || uraianOrTokoChanged) &&
+                  (nominalChanged || uraianOrTokoChanged || subItemsChanged) &&
                   !p.isNihilTax &&
                   p.penerimaan > 0 &&
                   p.pengeluaran === 0 &&
@@ -2314,6 +2317,61 @@ export const useLpjStore = create<LpjState>()(
                 return updatedP;
               })
               .filter((p) => !rowsToDropIds.has(p.id));
+
+            // Jika setelah edit (nominal / item bertambah) transaksi jadi wajib pajak tapi belum punya baris pungutan di BKU Pajak, tambahkan otomatis
+            if (
+              (nominalChanged || subItemsChanged) &&
+              targetNew.jenis === 'PENGELUARAN' &&
+              targetNew.metode !== 'TARIK_TUNAI' &&
+              detectedTaxes.length > 0
+            ) {
+              const existingLinkedTaxKeys = new Set(
+                nextPajakRows
+                  .filter(
+                    (p) =>
+                      p.linkedTxId === id &&
+                      p.isTaxRow &&
+                      !p.isNihilTax &&
+                      p.penerimaan > 0 &&
+                      p.pengeluaran === 0
+                  )
+                  .map((p) => canonicalJenisPajak(p.jenisPajak, p.uraian))
+              );
+              const tglSlash = formatToSlashDate(targetNew.tanggal || '');
+              const missingRows: PajakRowItem[] = [];
+              detectedTaxes.forEach((tax, idx) => {
+                const jpKey = canonicalJenisPajak(tax.jenisPajak, tax.label);
+                if (!existingLinkedTaxKeys.has(jpKey) && tax.nominal > 0) {
+                  const isDaerah = tax.jenisPajak.toLowerCase().includes('daerah');
+                  const tokoPart = targetNew.penerima?.trim()
+                    ? ` - ${targetNew.penerima.trim()}`
+                    : '';
+                  missingRows.push({
+                    id: `pjk-tax-in-${targetNew.id}-${Date.now()}-${idx}`,
+                    tanggal: tglSlash,
+                    nomorBukti: targetNew.nomorBukti || '-',
+                    uraian: `Pungutan ${tax.label} atas ${targetNew.uraian}${tokoPart}`,
+                    penerimaan: tax.nominal,
+                    pengeluaran: 0,
+                    isTaxRow: true,
+                    jenisPajak: tax.jenisPajak,
+                    jenisBuktiPajak:
+                      tax.jenisPajak === 'PPN'
+                        ? 'Faktur Pajak'
+                        : isDaerah
+                        ? 'Bukti Pungut'
+                        : 'Bukti Potong',
+                    statusSetor: 'BELUM',
+                    keteranganSetor: 'Belum setor',
+                    linkedTxId: targetNew.id,
+                    metodeSumber: newSourceMethod,
+                  });
+                }
+              });
+              if (missingRows.length > 0) {
+                nextPajakRows = [...nextPajakRows, ...missingRows];
+              }
+            }
           }
 
           return {

@@ -11,6 +11,7 @@ import {
   ChevronDown,
   ChevronUp,
   ShieldCheck,
+  RefreshCw,
 } from 'lucide-react';
 import { useLpjStore } from '../store/lpjStore';
 import {
@@ -41,6 +42,7 @@ import {
   formatSubItemsForDinasUraian,
   getNextDinasBuktiNumber,
   inferSmartManualMeta,
+  resolveRecommendedSubItemTaxAddonMode,
   syncDppAmountInUraian,
 } from '../utils/dinasTemplateUtils';
 import { isPasirOrBatuItem } from '../utils/pajakUtils';
@@ -89,6 +91,7 @@ export const TransactionModal: React.FC = () => {
     fixedDiff: number;
   }>({ mode: 'NONE', fixedDiff: 0 });
   const [fixedTaxAddonAmount, setFixedTaxAddonAmount] = useState<number>(0);
+  const [hasUserToggledTaxOff, setHasUserToggledTaxOff] = useState<boolean>(false);
 
   // Mode Input 3 Langkah + Pajak Otomatis 1-Klik & Deteksi Cerdas
   const [showAdvancedDetails, setShowAdvancedDetails] = useState<boolean>(false);
@@ -319,6 +322,7 @@ export const TransactionModal: React.FC = () => {
       setInitialDetectedTaxAddon(detectedAddon);
       setEditTaxAddonMode(detectedAddon.mode);
       setFixedTaxAddonAmount(detectedAddon.fixedDiff);
+      setHasUserToggledTaxOff(false);
       setShowAdvancedDetails(true);
       setUserTouchedJenisBiaya(true);
       setUserTouchedNomorBukti(true);
@@ -495,7 +499,41 @@ export const TransactionModal: React.FC = () => {
     });
   };
 
-  // Sub-items calculation (preserving detected PPN/PBJT tax add-on during Edit mode)
+  // Linked BKU Pajak rows & recommended tax rule during Edit mode
+  const linkedEditPajakRows = useMemo(() => {
+    if (!transactionToEdit) return [];
+    const oldBukti = (transactionToEdit.nomorBukti || '').trim();
+    return pajakRows.filter((p) => {
+      if (!p.isTaxRow) return false;
+      if (p.linkedTxId) return p.linkedTxId === transactionToEdit.id;
+      return Boolean(oldBukti && p.nomorBukti && p.nomorBukti.trim() === oldBukti);
+    });
+  }, [transactionToEdit, pajakRows]);
+
+  const hasLockedPaidTax = useMemo(
+    () =>
+      linkedEditPajakRows.some(
+        (r) => r.penerimaan > 0 && r.pengeluaran === 0 && r.statusSetor === 'SUDAH'
+      ),
+    [linkedEditPajakRows]
+  );
+
+  const recommendedTaxRule = useMemo(
+    () =>
+      resolveRecommendedSubItemTaxAddonMode({
+        uraian,
+        subItems,
+        linkedPajakRows: linkedEditPajakRows,
+      }),
+    [uraian, subItems, linkedEditPajakRows]
+  );
+
+  const recommendedTaxCalc = useMemo(
+    () => computeSubItemTaxAddonAmount(subItems, recommendedTaxRule.mode, 0),
+    [subItems, recommendedTaxRule.mode]
+  );
+
+  // Sub-items calculation (preserving or recalculating detected PPN/PBJT tax add-on during Edit mode)
   const activeTaxAddonMode = transactionToEdit ? editTaxAddonMode : 'NONE';
   const subItemCalc = useMemo(
     () => computeSubItemTaxAddonAmount(subItems, activeTaxAddonMode, fixedTaxAddonAmount),
@@ -509,6 +547,50 @@ export const TransactionModal: React.FC = () => {
     [hasSubItems, subItems]
   );
 
+  const isTaxAddonOutOfSync = Boolean(
+    transactionToEdit &&
+      hasSubItems &&
+      (editTaxAddonMode === 'FIXED_ADDON' ||
+        (!hasUserToggledTaxOff &&
+          (editTaxAddonMode !== 'NONE' || initialDetectedTaxAddon.mode !== 'NONE') &&
+          editTaxAddonAmount !== recommendedTaxCalc.addonAmount))
+  );
+
+  const syncEditTaxAddonOnSubItemsChange = (nextSubItems: SubItem[]) => {
+    if (!transactionToEdit) return;
+    if (editTaxAddonMode !== 'FIXED_ADDON' && (hasUserToggledTaxOff || editTaxAddonMode === 'NONE')) {
+      return;
+    }
+    const nextRec = resolveRecommendedSubItemTaxAddonMode({
+      uraian,
+      subItems: nextSubItems,
+      linkedPajakRows: linkedEditPajakRows,
+    });
+    if (nextRec.mode !== editTaxAddonMode || fixedTaxAddonAmount !== 0) {
+      setEditTaxAddonMode(nextRec.mode);
+      setFixedTaxAddonAmount(0);
+    }
+  };
+
+  const handleRecalculateEditTax = () => {
+    if (!transactionToEdit) return;
+    setHasUserToggledTaxOff(false);
+    setEditTaxAddonMode(recommendedTaxRule.mode);
+    setFixedTaxAddonAmount(0);
+    showToast({
+      type: 'success',
+      title: 'Pajak Nota Dihitung Ulang',
+      message:
+        recommendedTaxCalc.addonAmount > 0
+          ? `${recommendedTaxRule.pajakLabel} diperbarui menjadi ${formatRupiah(
+              recommendedTaxCalc.addonAmount
+            )} (Total BKU: ${formatRupiah(recommendedTaxCalc.totalNominal)}).`
+          : `${recommendedTaxRule.reason}. Total BKU disesuaikan ke ${formatRupiah(
+              recommendedTaxCalc.totalNominal
+            )}.`,
+    });
+  };
+
   const handleAddSubItem = () => {
     const newItem: SubItem = {
       id: `sub-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`,
@@ -518,11 +600,13 @@ export const TransactionModal: React.FC = () => {
       hargaSatuan: 0,
       subtotal: 0,
     };
+    const nextItems = [...subItems, newItem];
     const nextIdx = subItems.length;
-    setSubItems([...subItems, newItem]);
+    setSubItems(nextItems);
     setHasSubItems(true);
     setOpenSubItemDropdownIdx(nextIdx);
     setHighlightedCatalogIdx(0);
+    syncEditTaxAddonOnSubItemsChange(nextItems);
   };
 
   // Pilih item dari dropdown Katalog Daftar Barang / Riwayat -> isi Satuan & Harga lalu fokus ke Volume
@@ -546,6 +630,7 @@ export const TransactionModal: React.FC = () => {
     setSubItems(updated);
     setOpenSubItemDropdownIdx(null);
     setHighlightedCatalogIdx(0);
+    syncEditTaxAddonOnSubItemsChange(updated);
 
     requestAnimationFrame(() => {
       const volEl = volumeInputRefs.current[target.id];
@@ -599,6 +684,7 @@ export const TransactionModal: React.FC = () => {
     setSubItems(updated);
     setOpenSubItemDropdownIdx(index);
     setHighlightedCatalogIdx(0);
+    syncEditTaxAddonOnSubItemsChange(updated);
   };
 
   const handleUpdateSubItem = (
@@ -622,6 +708,9 @@ export const TransactionModal: React.FC = () => {
 
     updated[index] = current;
     setSubItems(updated);
+    if (field === 'volume' || field === 'hargaSatuan') {
+      syncEditTaxAddonOnSubItemsChange(updated);
+    }
   };
 
   const handleRemoveSubItem = (index: number) => {
@@ -630,6 +719,7 @@ export const TransactionModal: React.FC = () => {
     if (updated.length === 0) {
       setHasSubItems(false);
     }
+    syncEditTaxAddonOnSubItemsChange(updated);
   };
 
   const smartManualMeta = useMemo(() => {
@@ -832,11 +922,39 @@ export const TransactionModal: React.FC = () => {
       activeTaxAddonMode !== 'NONE' &&
       activeTaxAddonMode !== 'FIXED_ADDON'
     ) {
-      finalUraian = syncDppAmountInUraian(uraian, syncedDppValue);
+      const taxTagLabel = activeTaxAddonMode === 'PBJT_10' ? 'PBJT 10%' : 'PPN 11%';
+      if (/\(DPP\s+Rp[\d.]+/i.test(uraian)) {
+        finalUraian = syncDppAmountInUraian(uraian, syncedDppValue);
+      } else if (/\(DPP di bawah Rp2\.000\.000[^)]*\)/i.test(uraian)) {
+        finalUraian = uraian.replace(
+          /\s*\(DPP di bawah Rp2\.000\.000[^)]*\)/i,
+          ` (DPP Rp${syncedDppValue.toLocaleString('id-ID')} + ${taxTagLabel})`
+        );
+      } else if (syncedDppValue > 0 && editTaxAddonAmount > 0) {
+        finalUraian = `${uraian.trim()} (DPP Rp${syncedDppValue.toLocaleString('id-ID')} + ${taxTagLabel})`;
+      }
+    } else if (
+      transactionToEdit &&
+      hasSubItems &&
+      activeTaxAddonMode === 'NONE' &&
+      recommendedTaxRule.mode === 'NONE'
+    ) {
+      if (/\(DPP\s+Rp[\d.]+\s*\+\s*(?:PPN\s*11%|PBJT\s*10%)\)/i.test(uraian)) {
+        if (subItemCalc.taxableDppTotal > 0 && subItemCalc.taxableDppTotal <= 2_000_000) {
+          finalUraian = uraian.replace(
+            /\s*\(DPP\s+Rp[\d.]+\s*\+\s*(?:PPN\s*11%|PBJT\s*10%)\)/i,
+            ' (DPP di bawah Rp2.000.000, tidak dipungut PPN/PPh 22)'
+          );
+        } else {
+          finalUraian = uraian
+            .replace(/\s*\(DPP\s+Rp[\d.]+\s*\+\s*(?:PPN\s*11%|PBJT\s*10%)\)/i, '')
+            .trim();
+        }
+      }
     } else if (
       transactionToEdit &&
       totalNominal > 0 &&
-      totalNominal !== (transactionToEdit.pengeluaran || 0)
+      (totalNominal !== (transactionToEdit.pengeluaran || 0) || /\(DPP/i.test(uraian))
     ) {
       if (/\(DPP\s+Rp[\d.]+/i.test(uraian)) {
         let computedNewDpp = totalNominal;
@@ -2248,49 +2366,90 @@ export const TransactionModal: React.FC = () => {
 
                     <div className="pt-2.5 border-t-2 border-purple-200 space-y-2">
                       {transactionToEdit &&
-                        (editTaxAddonMode !== 'NONE' || initialDetectedTaxAddon.mode !== 'NONE') && (
-                          <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 text-xs space-y-2">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div>
-                                <span className="font-black text-purple-950">
-                                  Pajak di Atas Rincian Nota (DPP + Pajak)
-                                </span>
-                                <p className="text-[11px] text-slate-700 mt-0.5 leading-snug">
+                        (editTaxAddonMode !== 'NONE' ||
+                          initialDetectedTaxAddon.mode !== 'NONE' ||
+                          recommendedTaxCalc.addonAmount > 0 ||
+                          linkedEditPajakRows.length > 0) && (
+                          <div className="bg-amber-50 border border-amber-300 rounded-xl p-3 text-xs space-y-2.5">
+                            <div className="flex flex-wrap items-start justify-between gap-2">
+                              <div className="flex-1 min-w-[220px]">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-black text-purple-950">
+                                    Pajak di Atas Rincian Nota (DPP + Pajak)
+                                  </span>
+                                  {isTaxAddonOutOfSync && (
+                                    <span className="bg-rose-600 text-white text-[10px] font-black px-2 py-0.5 rounded-full">
+                                      Pajak Lama / Perlu Hitung Ulang
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-[11px] text-slate-700 mt-1 leading-snug">
                                   {editTaxAddonMode !== 'NONE'
                                     ? `Nilai item nota dianggap DPP (${formatRupiah(
-                                        subItemsTotal
+                                        editTaxAddonMode === 'PPN_11_TAXABLE'
+                                          ? subItemCalc.taxableDppTotal
+                                          : subItemsTotal
                                       )}) lalu ditambah ${
                                         editTaxAddonMode === 'PBJT_10'
                                           ? 'PBJT 10%'
                                           : editTaxAddonMode === 'FIXED_ADDON'
                                           ? 'selisih pajak tersimpan'
                                           : 'PPN 11%'
-                                      } (${formatRupiah(
-                                        editTaxAddonAmount
-                                      )}), sehingga menghapus 1 item kecil tidak menghilangkan seluruh pajak.`
-                                    : 'Saat ini hanya menghitung total harga rincian nota tanpa menambah pajak di atasnya.'}
+                                      } (${formatRupiah(editTaxAddonAmount)}).`
+                                    : recommendedTaxCalc.addonAmount > 0
+                                    ? `Saat ini hanya menghitung total harga rincian nota tanpa tambahan pajak di atasnya. Jika rincian di atas adalah DPP sebelum pajak, klik "Hitung Ulang Pajak" (${recommendedTaxRule.pajakLabel} = ${formatRupiah(
+                                        recommendedTaxCalc.addonAmount
+                                      )}).`
+                                    : recommendedTaxRule.reason}
                                 </p>
+                                {isTaxAddonOutOfSync && (
+                                  <p className="text-[11px] font-bold text-rose-700 mt-1 leading-snug">
+                                    Pajak tersimpan ({formatRupiah(editTaxAddonAmount)}) berbeda dari hitungan rincian terbaru ({recommendedTaxRule.pajakLabel}:{' '}
+                                    {formatRupiah(recommendedTaxCalc.addonAmount)}). Klik{' '}
+                                    <span className="underline">Hitung Ulang Pajak</span> agar sesuai!
+                                  </p>
+                                )}
+                                {hasLockedPaidTax && (
+                                  <p className="text-[10px] font-semibold text-amber-900 mt-1 leading-snug">
+                                    Info: Transaksi ini memiliki baris pajak berstatus Sudah Setor di BKU Pajak (nilai NTPN terkunci saat disimpan).
+                                  </p>
+                                )}
                               </div>
-                              <div className="flex flex-wrap gap-1.5">
-                                {initialDetectedTaxAddon.mode !== 'NONE' && (
+                              <div className="flex flex-wrap gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={handleRecalculateEditTax}
+                                  className={`px-3 py-1.5 rounded-lg text-[11px] font-black border cursor-pointer transition inline-flex items-center gap-1.5 shadow-xs ${
+                                    isTaxAddonOutOfSync
+                                      ? 'bg-amber-400 hover:bg-amber-300 text-purple-950 border-amber-500 ring-2 ring-amber-300'
+                                      : 'bg-white hover:bg-amber-100 text-purple-950 border-amber-400'
+                                  }`}
+                                >
+                                  <RefreshCw className="w-3.5 h-3.5" />
+                                  <span>Hitung Ulang Pajak</span>
+                                </button>
+                                {(editTaxAddonMode !== 'NONE' ||
+                                  initialDetectedTaxAddon.mode !== 'NONE') && (
                                   <button
                                     type="button"
-                                    onClick={() =>
-                                      setEditTaxAddonMode(
-                                        editTaxAddonMode !== 'NONE'
-                                          ? 'NONE'
-                                          : initialDetectedTaxAddon.mode
-                                      )
-                                    }
-                                    className={`px-2.5 py-1 rounded-lg text-[11px] font-black border cursor-pointer transition ${
+                                    onClick={() => {
+                                      if (editTaxAddonMode !== 'NONE') {
+                                        setHasUserToggledTaxOff(true);
+                                        setEditTaxAddonMode('NONE');
+                                        setFixedTaxAddonAmount(0);
+                                      } else {
+                                        handleRecalculateEditTax();
+                                      }
+                                    }}
+                                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-black border cursor-pointer transition ${
                                       editTaxAddonMode !== 'NONE'
-                                        ? 'bg-purple-950 text-amber-300 border-purple-950'
+                                        ? 'bg-purple-950 text-amber-300 border-purple-950 hover:bg-purple-900'
                                         : 'bg-white text-purple-950 border-purple-300 hover:bg-purple-50'
                                     }`}
                                   >
                                     {editTaxAddonMode !== 'NONE'
                                       ? 'Matikan Tambahan Pajak (Pakai Total Nota Saja)'
-                                      : 'Aktifkan Lagi Pajak (+11% / +10%)'}
+                                      : `Aktifkan ${recommendedTaxRule.pajakLabel}`}
                                   </button>
                                 )}
                               </div>
