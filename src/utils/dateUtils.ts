@@ -45,7 +45,7 @@ function pad2(n: number): string {
 /**
  * Convert any date representation ("11 Agustus 2026", "Senin, 31 Agustus 2026",
  * "2026-08-11", "1-Aug-2025", "11/08/2026", or Date) into "DD/MM/YYYY" (e.g. "11/08/2026").
- * Also converts ranges like "19 Agustus s.d 2 September 2026" -> "19/08/2026 s.d 02/09/2026".
+ * Also converts ranges like "19 Agustus s.d 1 September 2026" -> "19/08/2026 s.d 01/09/2026".
  */
 export function formatToSlashDate(input: string | Date): string {
   if (!input) return '';

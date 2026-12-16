@@ -42,6 +42,7 @@ import {
   createEmptyAbsenData,
   createDefaultWeeksForBangunan,
   DAK_FISIK_PERIODS_2026,
+  LEGACY_SHIFTED_PERIOD_DATES_2026,
   DEFAULT_WORKERS_BANGUNAN_1,
   DEFAULT_WORKERS_BANGUNAN_2,
   DEFAULT_WORKERS_BANGUNAN_3,
@@ -3546,6 +3547,9 @@ export const useLpjStore = create<LpjState>()(
 
           const mggStart = (weekNum - 1) * 2 + 1;
           const mggEnd = weekNum * 2;
+          const matchedSched = DAK_FISIK_PERIODS_2026.find(
+            (s) => s.periodeKe === weekNum
+          );
 
           const newWeek: AbsenMingguanTukang = {
             id: newId,
@@ -3561,6 +3565,7 @@ export const useLpjStore = create<LpjState>()(
             mingguKe: weekNum,
             hariTanggal:
               tanggal ||
+              matchedSched?.hariTanggal ||
               `Periode ${weekNum} (Minggu ${mggStart} s.d ${mggEnd})`,
             pekerja: clonedPekerja,
             namaSekolah: state.profile.namaSekolah,
@@ -4474,7 +4479,11 @@ export const useLpjStore = create<LpjState>()(
                     hasDuplicates = true;
                   }
                   let harmonizedTanggal = formatToSlashDate(week.hariTanggal || '');
-                  if (harmonizedTanggal && harmonizedTanggal.includes('2023')) {
+                  if (
+                    harmonizedTanggal &&
+                    (harmonizedTanggal.includes('2023') ||
+                      LEGACY_SHIFTED_PERIOD_DATES_2026.has(harmonizedTanggal))
+                  ) {
                     const pNum = week.periodeKe || week.mingguKe || 1;
                     const sched = DAK_FISIK_PERIODS_2026.find((s) => s.periodeKe === pNum);
                     if (sched) {

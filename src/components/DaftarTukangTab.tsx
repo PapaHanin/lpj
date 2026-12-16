@@ -12,6 +12,7 @@ import {
   getDayValue,
   DEFAULT_ABSEN_MINGGU_4,
   DAK_FISIK_PERIODS_2026,
+  LEGACY_SHIFTED_PERIOD_DATES_2026,
   ALL_WEEKS_2026,
   createDefaultWeeksForBangunan,
   getKodeMtp,
@@ -337,8 +338,15 @@ export const DaftarTukangTab: React.FC = () => {
   }, [periodeKe]);
 
   const pertanggal = useMemo(() => {
-    if (currentAbsen.hariTanggal && !currentAbsen.hariTanggal.includes('2023')) {
-      return formatToSlashDate(currentAbsen.hariTanggal);
+    const formatted = currentAbsen.hariTanggal
+      ? formatToSlashDate(currentAbsen.hariTanggal)
+      : '';
+    if (
+      formatted &&
+      !formatted.includes('2023') &&
+      !LEGACY_SHIFTED_PERIOD_DATES_2026.has(formatted)
+    ) {
+      return formatted;
     }
     return currentSchedule ? formatToSlashDate(currentSchedule.hariTanggal) : `Periode ${periodeKe} (Minggu ${mggStart} s.d ${mggEnd})`;
   }, [currentAbsen.hariTanggal, currentSchedule, periodeKe, mggStart, mggEnd]);
@@ -800,6 +808,9 @@ export const DaftarTukangTab: React.FC = () => {
       if (matchedWeek) {
         setSelectedAbsenWeekId(matchedWeek.id);
       } else {
+        const periodSched = DAK_FISIK_PERIODS_2026.find(
+          (p) => p.periodeKe === sched.periodeKe
+        );
         const newId = `absen-${currentBangunan.id}-p${sched.periodeKe}`;
         const baseWorkers = (weeksForCurrentBangunan[0]?.pekerja || currentAbsen.pekerja || []).map((p) => ({
           ...p,
@@ -816,7 +827,7 @@ export const DaftarTukangTab: React.FC = () => {
               lokasi: currentBangunan.lokasi || '',
               periodeKe: sched.periodeKe,
               mingguKe: sched.periodeKe,
-              hariTanggal: sched.hariTanggal,
+              hariTanggal: periodSched?.hariTanggal || sched.hariTanggal,
               pekerja: baseWorkers,
               hariLibur: ['m1_7', 'm2_7'],
             },

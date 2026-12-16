@@ -200,7 +200,7 @@ export interface AbsenMingguanTukang {
   lokasi: string;       // ALAMAT
   periodeKe?: number;   // PERIODE (2 MINGGU) KE (1, 2, 3...)
   mingguKe: number;     // MINGGU KE (atau nomor periode 2-mingguan)
-  hariTanggal: string;  // PERTANGGAL (e.g. "19/08/2026 s.d 26/08/2026")
+  hariTanggal: string;  // PERTANGGAL (e.g. "19/08/2026 s.d 25/08/2026")
   pekerja: PekerjaTukang[];
   hariLibur?: string[];
   namaKepalaSekolah?: string;
