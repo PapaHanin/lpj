@@ -18,7 +18,9 @@ import {
   canonicalJenisPajak,
   detectHonorP2spTaxProfile,
   detectTaxForTransaction,
+  HonorP2spChoice,
   isPasirOrBatuItem,
+  resolveHonorP2spChoiceProfile,
 } from './pajakUtils';
 
 export type DinasBuktiPrefix = 'TF' | 'CEK' | 'BKT' | 'KW' | 'SPL' | 'BPN' | 'BPD';
@@ -1807,10 +1809,12 @@ export type SmartManualCategoryKind =
 
 export function inferSmartManualMeta(params: {
   uraian: string;
+  penerima?: string;
   nominal: number;
   metode: TransactionMetode;
   jenis: TransactionJenis;
   subItems?: SubItem[];
+  honorChoice?: HonorP2spChoice;
 }): {
   suggestedJenisBiaya: 'Bahan' | 'Upah' | 'Alat' | 'Operasional';
   categoryKind: SmartManualCategoryKind;
@@ -1818,9 +1822,9 @@ export function inferSmartManualMeta(params: {
   taxableNominal: number;
   suggestedPrefix: 'KW' | 'SPL' | 'TF' | 'SP2D' | 'BKT';
 } {
-  const { uraian, nominal, metode, jenis, subItems } = params;
+  const { uraian, penerima, nominal, metode, jenis, subItems, honorChoice } = params;
   const uLower = (uraian || '').toLowerCase();
-  const honorProfile = detectHonorP2spTaxProfile(uraian);
+  const honorProfile = detectHonorP2spTaxProfile(uraian, penerima);
 
   // 1. Jenis Biaya otomatis dari kata kunci uraian / item nota
   const combinedText = `${uLower} ${(subItems || []).map((s) => s.nama || '').join(' ').toLowerCase()}`;
@@ -1924,11 +1928,17 @@ export function inferSmartManualMeta(params: {
   }
 
   if (honorProfile.matched) {
-    if (honorProfile.persen > 0) {
+    const effectiveHonorProfile = honorChoice
+      ? resolveHonorP2spChoiceProfile(honorChoice)
+      : honorProfile.kind === 'NEEDS_GOLONGAN'
+      ? resolveHonorP2spChoiceProfile('NON_PNS')
+      : honorProfile;
+
+    if (effectiveHonorProfile.persen > 0) {
       return {
         suggestedJenisBiaya: 'Operasional',
         categoryKind: 'HONOR_PPH21',
-        reasonLabel: honorProfile.label,
+        reasonLabel: effectiveHonorProfile.label,
         taxableNominal: nominal,
         suggestedPrefix,
       };
@@ -1936,7 +1946,7 @@ export function inferSmartManualMeta(params: {
     return {
       suggestedJenisBiaya: 'Operasional',
       categoryKind: 'HONOR_BEBAS',
-      reasonLabel: honorProfile.label,
+      reasonLabel: effectiveHonorProfile.label,
       taxableNominal: 0,
       suggestedPrefix,
     };
@@ -2053,6 +2063,7 @@ export function buildAutoTaxProposalForManualTx(
     taxNominalMode: 'BRUTO' | 'DPP';
     statusSetor?: 'BELUM' | 'SUDAH';
     pph4Persen?: 3.5 | 4;
+    honorChoice?: HonorP2spChoice;
     subItems?: SubItem[];
   },
   transactions: Transaction[],
@@ -2069,16 +2080,19 @@ export function buildAutoTaxProposalForManualTx(
     taxNominalMode,
     statusSetor = 'BELUM',
     pph4Persen,
+    honorChoice,
     subItems,
   } = params;
 
   const tglFull = formatToSlashDate(tanggal || '01/08/2026');
   const meta = inferSmartManualMeta({
     uraian,
+    penerima,
     nominal: nominalInput,
     metode,
     jenis,
     subItems,
+    honorChoice,
   });
 
   if (nominalInput <= 0 || jenis !== 'PENGELUARAN' || metode === 'TARIK_TUNAI') {
@@ -2321,12 +2335,23 @@ export function buildAutoTaxProposalForManualTx(
   }
 
   if (meta.categoryKind === 'HONOR_PPH21') {
-    const honorProfile = detectHonorP2spTaxProfile(uraian);
-    const persen = honorProfile.persen > 0 ? honorProfile.persen : 2.5;
+    const detectedHonor = detectHonorP2spTaxProfile(uraian, penerima);
+    const effectiveHonor = honorChoice
+      ? resolveHonorP2spChoiceProfile(honorChoice)
+      : detectedHonor.kind === 'NEEDS_GOLONGAN'
+      ? resolveHonorP2spChoiceProfile('NON_PNS')
+      : detectedHonor.matched
+      ? detectedHonor
+      : resolveHonorP2spChoiceProfile('NON_PNS');
+    const persen = effectiveHonor.persen > 0 ? effectiveHonor.persen : 2.5;
     const persenLabel = String(persen).replace('.', ',');
-    const golInfo = honorProfile.shortGol ? ` (${honorProfile.shortGol})` : ' (Non-PNS)';
+    const golInfo = effectiveHonor.shortGol ? ` (${effectiveHonor.shortGol})` : ' (Non-PNS)';
     const dpp = nominalInput;
     const pph21 = Math.round(dpp * (persen / 100));
+    const hasExplicitGolTagInUraian =
+      detectedHonor.matched && detectedHonor.kind !== 'NEEDS_GOLONGAN';
+    const uraianGolSuffix = hasExplicitGolTagInUraian ? '' : golInfo;
+
     const taxRows: Omit<PajakRowItem, 'id'>[] = [
       {
         tanggal: tglFull,
@@ -2358,7 +2383,7 @@ export function buildAutoTaxProposalForManualTx(
         metodeSumber,
       });
     }
-    const finalUraian = `${cleanItemDesc}${tokoSuffix}`;
+    const finalUraian = `${cleanItemDesc}${tokoSuffix}${uraianGolSuffix}`;
 
     return {
       eligible: true,

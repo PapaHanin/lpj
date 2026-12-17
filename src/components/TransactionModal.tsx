@@ -45,7 +45,11 @@ import {
   resolveRecommendedSubItemTaxAddonMode,
   syncDppAmountInUraian,
 } from '../utils/dinasTemplateUtils';
-import { isPasirOrBatuItem } from '../utils/pajakUtils';
+import {
+  detectHonorP2spTaxProfile,
+  HonorP2spChoice,
+  isPasirOrBatuItem,
+} from '../utils/pajakUtils';
 import {
   buildMergedMaterialCatalog,
   CatalogMaterialOption,
@@ -101,6 +105,7 @@ export const TransactionModal: React.FC = () => {
   const [manualAutoTaxMode, setManualAutoTaxMode] = useState<'BRUTO' | 'DPP'>('BRUTO');
   const [manualAutoTaxStatus, setManualAutoTaxStatus] = useState<'BELUM' | 'SUDAH'>('BELUM');
   const [manualPph4Rate, setManualPph4Rate] = useState<3.5 | 4>(3.5);
+  const [manualHonorChoice, setManualHonorChoice] = useState<HonorP2spChoice>('NON_PNS');
   const [saveNewSubItemsToMaster, setSaveNewSubItemsToMaster] = useState<boolean>(true);
   const [openUraianDropdown, setOpenUraianDropdown] = useState<boolean>(false);
   const [uraianShowAllOptions, setUraianShowAllOptions] = useState<boolean>(false);
@@ -366,6 +371,7 @@ export const TransactionModal: React.FC = () => {
       setManualAutoTaxMode('BRUTO');
       setManualAutoTaxStatus('BELUM');
       setManualPph4Rate(3.5);
+      setManualHonorChoice('NON_PNS');
 
       if (modalPreset?.metode === 'TARIK_TUNAI') {
         setNomorBukti(
@@ -722,16 +728,70 @@ export const TransactionModal: React.FC = () => {
     syncEditTaxAddonOnSubItemsChange(updated);
   };
 
+  const detectedHonorProfile = useMemo(
+    () => detectHonorP2spTaxProfile(uraian, penerima),
+    [uraian, penerima]
+  );
+
+  useEffect(() => {
+    if (
+      detectedHonorProfile.matched &&
+      detectedHonorProfile.kind !== 'NEEDS_GOLONGAN' &&
+      detectedHonorProfile.kind !== 'NONE'
+    ) {
+      setManualHonorChoice(detectedHonorProfile.kind);
+    }
+  }, [detectedHonorProfile]);
+
+  const handleSelectHonorChoice = (choice: HonorP2spChoice) => {
+    setManualHonorChoice(choice);
+    if (!transactionToEdit) {
+      setUraian((prev) => {
+        const stripped = prev
+          .replace(/\s*\((?:ASN\/PNS\s+Gol\.?\s*(?:IV|III|I\/II)|Non-PNS)\)\s*$/i, '')
+          .trim();
+        if (
+          detectedHonorProfile.matched &&
+          detectedHonorProfile.kind !== 'NEEDS_GOLONGAN' &&
+          choice !== detectedHonorProfile.kind
+        ) {
+          const cleaned = stripped
+            .replace(
+              /\b(?:gol(?:ongan)?\.?\s*(?:iv|iii|ii|i|4|3|2|1)(?:\s*[\/\-]?\s*[a-e])?|non[\s\-]?pns|non[\s\-]?asn|honorer|gtt|ptt|asn|pns)\b/gi,
+              ''
+            )
+            .replace(/\s{2,}/g, ' ')
+            .trim();
+          return cleaned || stripped;
+        }
+        return stripped;
+      });
+    }
+  };
+
   const smartManualMeta = useMemo(() => {
     if (transactionToEdit) return null;
     return inferSmartManualMeta({
       uraian,
+      penerima,
       nominal: totalNominal,
       metode,
       jenis,
       subItems: hasSubItems ? subItems : undefined,
+      honorChoice: detectedHonorProfile.matched ? manualHonorChoice : undefined,
     });
-  }, [transactionToEdit, uraian, totalNominal, metode, jenis, hasSubItems, subItems]);
+  }, [
+    transactionToEdit,
+    uraian,
+    penerima,
+    totalNominal,
+    metode,
+    jenis,
+    hasSubItems,
+    subItems,
+    detectedHonorProfile.matched,
+    manualHonorChoice,
+  ]);
 
   // Deteksi Cerdas di Belakang Layar: Jenis Biaya & Prefix Nomor Bukti otomatis saat belum diedit manual
   useEffect(() => {
@@ -804,6 +864,7 @@ export const TransactionModal: React.FC = () => {
         taxNominalMode: manualAutoTaxMode,
         statusSetor: manualAutoTaxStatus,
         pph4Persen: manualPph4Rate,
+        honorChoice: detectedHonorProfile.matched ? manualHonorChoice : undefined,
         subItems: hasSubItems ? subItems : undefined,
       },
       transactions,
@@ -821,6 +882,8 @@ export const TransactionModal: React.FC = () => {
     manualAutoTaxMode,
     manualAutoTaxStatus,
     manualPph4Rate,
+    detectedHonorProfile.matched,
+    manualHonorChoice,
     hasSubItems,
     subItems,
     transactions,
@@ -916,6 +979,14 @@ export const TransactionModal: React.FC = () => {
     let finalUraian = uraian;
     if (shouldApplyManualAutoTax && autoManualTaxPreview) {
       finalUraian = autoManualTaxPreview.finalUraian;
+    } else if (
+      !transactionToEdit &&
+      detectedHonorProfile.matched &&
+      detectedHonorProfile.kind === 'NEEDS_GOLONGAN' &&
+      manualHonorChoice === 'PNS_GOL_1_2' &&
+      !/ASN\/PNS\s+Gol\.?\s*I\/II/i.test(uraian)
+    ) {
+      finalUraian = `${uraian.trim()} (ASN/PNS Gol. I/II)`;
     } else if (
       transactionToEdit &&
       hasSubItems &&
@@ -2518,16 +2589,24 @@ export const TransactionModal: React.FC = () => {
               </div>
             )}
 
-            {/* Pajak Otomatis 1-Klik di Form Input (> Rp2 Juta / Konsumsi / Jasa) */}
-            {!transactionToEdit && autoManualTaxPreview?.eligible && (
+            {/* Pajak Otomatis 1-Klik di Form Input (> Rp2 Juta / Konsumsi / Jasa / Honor P2SP) */}
+            {!transactionToEdit &&
+              autoManualTaxPreview &&
+              (autoManualTaxPreview.eligible ||
+                (autoManualTaxPreview.categoryKind === 'HONOR_BEBAS' && totalNominal > 0)) && (
               <div className="bg-gradient-to-br from-emerald-50 via-amber-50/70 to-white border-2 border-emerald-400 rounded-2xl p-4 space-y-3 shadow-xs">
                 <div className="flex items-start justify-between gap-3">
                   <label className="flex items-start gap-2.5 cursor-pointer select-none">
                     <input
                       type="checkbox"
-                      checked={manualAutoTaxEnabled}
+                      checked={
+                        autoManualTaxPreview.categoryKind === 'HONOR_BEBAS'
+                          ? false
+                          : manualAutoTaxEnabled
+                      }
+                      disabled={autoManualTaxPreview.categoryKind === 'HONOR_BEBAS'}
                       onChange={(e) => setManualAutoTaxEnabled(e.target.checked)}
-                      className="w-4 h-4 mt-0.5 text-emerald-700 border-emerald-500 rounded focus:ring-emerald-500"
+                      className="w-4 h-4 mt-0.5 text-emerald-700 border-emerald-500 rounded focus:ring-emerald-500 disabled:opacity-50"
                     />
                     <div>
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -2543,130 +2622,188 @@ export const TransactionModal: React.FC = () => {
                   </label>
                 </div>
 
-                {manualAutoTaxEnabled && (
-                  <div className="space-y-2.5 pt-2 border-t border-emerald-200">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      {autoManualTaxPreview.supportsBrutoVsDpp && (
-                        <div>
-                          <span className="block text-[10.5px] font-black text-purple-950 uppercase mb-1">
-                            Cara Hitung Nominal di Atas:
-                          </span>
-                          <div className="grid grid-cols-2 gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setManualAutoTaxMode('BRUTO')}
-                              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-black border cursor-pointer transition ${
-                                manualAutoTaxMode === 'BRUTO'
-                                  ? 'bg-purple-950 text-amber-300 border-purple-950'
-                                  : 'bg-white text-slate-700 border-purple-200 hover:bg-purple-50'
-                              }`}
-                            >
-                              Sudah Termasuk Pajak
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setManualAutoTaxMode('DPP')}
-                              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-black border cursor-pointer transition ${
-                                manualAutoTaxMode === 'DPP'
-                                  ? 'bg-purple-950 text-amber-300 border-purple-950'
-                                  : 'bg-white text-slate-700 border-purple-200 hover:bg-purple-50'
-                              }`}
-                            >
-                              Tambah Pajak di Atasnya
-                            </button>
-                          </div>
-                        </div>
-                      )}
-
-                      {autoManualTaxPreview.categoryKind === 'JASA_PPH4' && (
-                        <div>
-                          <span className="block text-[10.5px] font-black text-purple-950 uppercase mb-1">
-                            Tarif PPh 4(2) Jasa Konstruksi:
-                          </span>
-                          <div className="grid grid-cols-2 gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setManualPph4Rate(3.5)}
-                              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-black border cursor-pointer transition ${
-                                manualPph4Rate === 3.5
-                                  ? 'bg-purple-950 text-amber-300 border-purple-950'
-                                  : 'bg-white text-slate-700 border-purple-200 hover:bg-purple-50'
-                              }`}
-                            >
-                              Ber-SKA / SBU (3,5%)
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setManualPph4Rate(4)}
-                              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-black border cursor-pointer transition ${
-                                manualPph4Rate === 4
-                                  ? 'bg-purple-950 text-amber-300 border-purple-950'
-                                  : 'bg-white text-slate-700 border-purple-200 hover:bg-purple-50'
-                              }`}
-                            >
-                              Non-SKA (4%)
-                            </button>
-                          </div>
-                        </div>
-                      )}
-
-                      <div>
-                        <span className="block text-[10.5px] font-black text-purple-950 uppercase mb-1">
-                          Status Setor Pajak Saat Ini:
-                        </span>
-                        <div className="grid grid-cols-2 gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => setManualAutoTaxStatus('BELUM')}
-                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-black border cursor-pointer transition ${
-                              manualAutoTaxStatus === 'BELUM'
-                                ? 'bg-amber-400 text-purple-950 border-amber-500'
-                                : 'bg-white text-slate-700 border-purple-200 hover:bg-purple-50'
-                            }`}
-                          >
-                            Belum Setor (Aman)
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setManualAutoTaxStatus('SUDAH')}
-                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-black border cursor-pointer transition ${
-                              manualAutoTaxStatus === 'SUDAH'
-                                ? 'bg-emerald-600 text-white border-emerald-700'
-                                : 'bg-white text-slate-700 border-purple-200 hover:bg-purple-50'
-                            }`}
-                          >
-                            Sudah Setor Langsung
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="bg-[#1b052b] text-white rounded-xl p-3 space-y-1.5 text-[11px]">
-                      <div className="flex items-center justify-between text-amber-300 font-black">
-                        <span>
-                          DPP: {formatRupiah(autoManualTaxPreview.dpp)} • Pengeluaran BKU:
-                        </span>
-                        <span className="font-mono text-xs sm:text-sm">
-                          {formatRupiah(autoManualTaxPreview.finalPengeluaran)}
-                        </span>
-                      </div>
-                      <div className="space-y-1 pl-2.5 border-l-2 border-amber-400/60 text-purple-100">
-                        {autoManualTaxPreview.taxRows.map((tr, i) => (
-                          <div key={i} className="flex items-center justify-between gap-2">
-                            <span className="truncate">
-                              {tr.jenisPajak} ({tr.penerimaan > 0 ? 'Pungut' : 'Setor'})
-                              {tr.statusSetor === 'BELUM' && ' • Belum setor'}
-                            </span>
-                            <span className="font-mono font-bold text-emerald-300 shrink-0">
-                              {tr.penerimaan > 0
-                                ? `+${formatRupiah(tr.penerimaan)}`
-                                : `-${formatRupiah(tr.pengeluaran)}`}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
+                {(detectedHonorProfile.matched ||
+                  autoManualTaxPreview.categoryKind === 'HONOR_PPH21' ||
+                  autoManualTaxPreview.categoryKind === 'HONOR_BEBAS') && (
+                  <div className="pt-2 border-t border-emerald-200 space-y-1.5">
+                    <span className="block text-[10.5px] font-black text-purple-950 uppercase">
+                      Status / Golongan Penerima Honor P2SP (Berlaku Semua Nominal):
+                    </span>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                      {(
+                        [
+                          { id: 'NON_PNS', label: 'Non-PNS / Komite (2,5%)' },
+                          { id: 'PNS_GOL_3', label: 'PNS Gol. III (5%)' },
+                          { id: 'PNS_GOL_4', label: 'PNS Gol. IV (15%)' },
+                          { id: 'PNS_GOL_1_2', label: 'PNS Gol. I/II (0%)' },
+                        ] as { id: HonorP2spChoice; label: string }[]
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => handleSelectHonorChoice(opt.id)}
+                          className={`px-2 py-1.5 rounded-lg text-[11px] font-black border cursor-pointer transition ${
+                            manualHonorChoice === opt.id
+                              ? 'bg-purple-950 text-amber-300 border-purple-950 shadow-xs'
+                              : 'bg-white text-slate-700 border-purple-200 hover:bg-purple-50'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
                     </div>
                   </div>
+                )}
+
+                {autoManualTaxPreview.categoryKind === 'HONOR_BEBAS' ? (
+                  <div className="bg-amber-50 border border-amber-300 rounded-xl px-3 py-2 text-[11px] font-semibold text-amber-950">
+                    PPh 21 = <strong>Rp 0</strong> (PNS Golongan I &amp; II bebas potongan PPh 21 Final sesuai PP 80/2010). Pilih Gol. III / Gol. IV / Non-PNS di atas jika penerima memiliki golongan berbeda.
+                  </div>
+                ) : (
+                  manualAutoTaxEnabled && (
+                    <div className="space-y-2.5 pt-2 border-t border-emerald-200">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {autoManualTaxPreview.supportsBrutoVsDpp && (
+                          <div>
+                            <span className="block text-[10.5px] font-black text-purple-950 uppercase mb-1">
+                              Cara Hitung Nominal di Atas:
+                            </span>
+                            <div className="grid grid-cols-2 gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setManualAutoTaxMode('BRUTO')}
+                                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-black border cursor-pointer transition ${
+                                  manualAutoTaxMode === 'BRUTO'
+                                    ? 'bg-purple-950 text-amber-300 border-purple-950'
+                                    : 'bg-white text-slate-700 border-purple-200 hover:bg-purple-50'
+                                }`}
+                              >
+                                Sudah Termasuk Pajak
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setManualAutoTaxMode('DPP')}
+                                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-black border cursor-pointer transition ${
+                                  manualAutoTaxMode === 'DPP'
+                                    ? 'bg-purple-950 text-amber-300 border-purple-950'
+                                    : 'bg-white text-slate-700 border-purple-200 hover:bg-purple-50'
+                                }`}
+                              >
+                                Tambah Pajak di Atasnya
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {autoManualTaxPreview.categoryKind === 'JASA_PPH4' && (
+                          <div>
+                            <span className="block text-[10.5px] font-black text-purple-950 uppercase mb-1">
+                              Tarif PPh 4(2) Jasa Konstruksi:
+                            </span>
+                            <div className="grid grid-cols-2 gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setManualPph4Rate(3.5)}
+                                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-black border cursor-pointer transition ${
+                                  manualPph4Rate === 3.5
+                                    ? 'bg-purple-950 text-amber-300 border-purple-950'
+                                    : 'bg-white text-slate-700 border-purple-200 hover:bg-purple-50'
+                                }`}
+                              >
+                                Ber-SKA / SBU (3,5%)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setManualPph4Rate(4)}
+                                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-black border cursor-pointer transition ${
+                                  manualPph4Rate === 4
+                                    ? 'bg-purple-950 text-amber-300 border-purple-950'
+                                    : 'bg-white text-slate-700 border-purple-200 hover:bg-purple-50'
+                                }`}
+                              >
+                                Non-SKA (4%)
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        <div>
+                          <span className="block text-[10.5px] font-black text-purple-950 uppercase mb-1">
+                            Status Setor Pajak Saat Ini:
+                          </span>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setManualAutoTaxStatus('BELUM')}
+                              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-black border cursor-pointer transition ${
+                                manualAutoTaxStatus === 'BELUM'
+                                  ? 'bg-amber-400 text-purple-950 border-amber-500'
+                                  : 'bg-white text-slate-700 border-purple-200 hover:bg-purple-50'
+                              }`}
+                            >
+                              Belum Setor (Aman)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setManualAutoTaxStatus('SUDAH')}
+                              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-black border cursor-pointer transition ${
+                                manualAutoTaxStatus === 'SUDAH'
+                                  ? 'bg-emerald-600 text-white border-emerald-700'
+                                  : 'bg-white text-slate-700 border-purple-200 hover:bg-purple-50'
+                              }`}
+                            >
+                              Sudah Setor Langsung
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="bg-[#1b052b] text-white rounded-xl p-3 space-y-1.5 text-[11px]">
+                        <div className="flex items-center justify-between text-amber-300 font-black">
+                          <span>
+                            {autoManualTaxPreview.categoryKind === 'HONOR_PPH21'
+                              ? 'Bruto Honor (Pengeluaran BKU):'
+                              : `DPP: ${formatRupiah(autoManualTaxPreview.dpp)} • Pengeluaran BKU:`}
+                          </span>
+                          <span className="font-mono text-xs sm:text-sm">
+                            {formatRupiah(autoManualTaxPreview.finalPengeluaran)}
+                          </span>
+                        </div>
+                        <div className="space-y-1 pl-2.5 border-l-2 border-amber-400/60 text-purple-100">
+                          {autoManualTaxPreview.taxRows.map((tr, i) => (
+                            <div key={i} className="flex items-center justify-between gap-2">
+                              <span className="truncate">
+                                {tr.jenisPajak} ({tr.penerimaan > 0 ? 'Pungut' : 'Setor'})
+                                {tr.statusSetor === 'BELUM' && ' • Belum setor'}
+                              </span>
+                              <span className="font-mono font-bold text-emerald-300 shrink-0">
+                                {tr.penerimaan > 0
+                                  ? `+${formatRupiah(tr.penerimaan)}`
+                                  : `-${formatRupiah(tr.pengeluaran)}`}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                        {autoManualTaxPreview.categoryKind === 'HONOR_PPH21' && (() => {
+                          const totalPotongan = autoManualTaxPreview.taxRows
+                            .filter((tr) => tr.penerimaan > 0)
+                            .reduce((sum, tr) => sum + (tr.penerimaan || 0), 0);
+                          const diterimaBersih = Math.max(
+                            0,
+                            autoManualTaxPreview.finalPengeluaran - totalPotongan
+                          );
+                          return (
+                            <div className="flex items-center justify-between pt-1.5 border-t border-purple-800/80 text-emerald-300 font-black">
+                              <span>Diterima Bersih Penerima (setelah potong PPh 21):</span>
+                              <span className="font-mono text-xs sm:text-sm">
+                                {formatRupiah(diterimaBersih)}
+                              </span>
+                            </div>
+                          );
+                        })()}
+                      </div>
+                    </div>
+                  )
                 )}
               </div>
             )}
