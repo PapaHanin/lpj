@@ -366,6 +366,229 @@ export function getScheduleForWeekNum(weekNum: number): IndividualWeekSchedule |
   return ALL_WEEKS_2026.find((w) => w.weekNum === weekNum);
 }
 
+function pad2Utc(n: number): string {
+  return n < 10 ? `0${n}` : `${n}`;
+}
+
+export function parseFlexibleDateToUtc(input: string): Date | null {
+  const trimmed = (input || '').trim();
+  if (!trimmed) return null;
+
+  // YYYY-MM-DD (from <input type="date">)
+  const isoMatch = trimmed.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (isoMatch) {
+    const y = parseInt(isoMatch[1], 10);
+    const m = parseInt(isoMatch[2], 10);
+    const d = parseInt(isoMatch[3], 10);
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    if (
+      dt.getUTCFullYear() === y &&
+      dt.getUTCMonth() === m - 1 &&
+      dt.getUTCDate() === d
+    ) {
+      return dt;
+    }
+    return null;
+  }
+
+  // DD/MM/YYYY or D/M/YYYY
+  const dmyMatch = trimmed.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if (dmyMatch) {
+    const d = parseInt(dmyMatch[1], 10);
+    const m = parseInt(dmyMatch[2], 10);
+    const y = parseInt(dmyMatch[3], 10);
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    if (
+      dt.getUTCFullYear() === y &&
+      dt.getUTCMonth() === m - 1 &&
+      dt.getUTCDate() === d
+    ) {
+      return dt;
+    }
+  }
+
+  return null;
+}
+
+export function formatUtcToSlashDate(dt: Date): string {
+  return `${pad2Utc(dt.getUTCDate())}/${pad2Utc(dt.getUTCMonth() + 1)}/${dt.getUTCFullYear()}`;
+}
+
+export function formatUtcToIsoDate(dt: Date): string {
+  return `${dt.getUTCFullYear()}-${pad2Utc(dt.getUTCMonth() + 1)}-${pad2Utc(dt.getUTCDate())}`;
+}
+
+function addUtcDays(dt: Date, days: number): Date {
+  return new Date(dt.getTime() + days * 86_400_000);
+}
+
+export function parsePeriodDateBounds(
+  hariTanggal: string
+): { start: Date; end: Date } | null {
+  const raw = (hariTanggal || '').trim();
+  if (!raw) return null;
+  const parts = raw.split(/\s+(?:s\.?d\.?|s\/d)\s+/i);
+  if (parts.length === 2) {
+    const start = parseFlexibleDateToUtc(parts[0]);
+    const end = parseFlexibleDateToUtc(parts[1]);
+    if (start && end && end.getTime() >= start.getTime()) {
+      return { start, end };
+    }
+  } else {
+    const single = parseFlexibleDateToUtc(raw);
+    if (single) {
+      return { start: single, end: single };
+    }
+  }
+  return null;
+}
+
+export function extractPeriodStartIsoDate(hariTanggal: string, fallbackIso = '2026-08-19'): string {
+  const bounds = parsePeriodDateBounds(hariTanggal);
+  return bounds ? formatUtcToIsoDate(bounds.start) : fallbackIso;
+}
+
+export function splitPeriodRangeIntoSubWeeks(
+  hariTanggal: string,
+  periodeKe = 1
+): {
+  subWeek1: { mingguKe: number; hariTanggal: string; tanggalTutup: string };
+  subWeek2: { mingguKe: number; hariTanggal: string; tanggalTutup: string };
+} {
+  const mggStart = (periodeKe - 1) * 2 + 1;
+  const mggEnd = periodeKe * 2;
+  const bounds = parsePeriodDateBounds(hariTanggal);
+
+  if (!bounds) {
+    const fallbackSched = DAK_FISIK_PERIODS_2026.find((s) => s.periodeKe === periodeKe);
+    if (fallbackSched) {
+      return {
+        subWeek1: { ...fallbackSched.subWeek1, mingguKe: mggStart },
+        subWeek2: { ...fallbackSched.subWeek2, mingguKe: mggEnd },
+      };
+    }
+    return {
+      subWeek1: {
+        mingguKe: mggStart,
+        hariTanggal: `Minggu ke-${mggStart}`,
+        tanggalTutup: '-',
+      },
+      subWeek2: {
+        mingguKe: mggEnd,
+        hariTanggal: `Minggu ke-${mggEnd}`,
+        tanggalTutup: '-',
+      },
+    };
+  }
+
+  const w1Start = bounds.start;
+  const w1IdealEnd = addUtcDays(w1Start, 6); // 7 hari inklusif (Hari 1 s.d 7)
+  const w1End = w1IdealEnd.getTime() <= bounds.end.getTime() ? w1IdealEnd : bounds.end;
+  const w1Range =
+    w1Start.getTime() === w1End.getTime()
+      ? formatUtcToSlashDate(w1Start)
+      : `${formatUtcToSlashDate(w1Start)} s.d ${formatUtcToSlashDate(w1End)}`;
+
+  const w2Start = addUtcDays(w1Start, 7);
+  let w2Range = '';
+  let w2Close = formatUtcToSlashDate(bounds.end);
+  if (w2Start.getTime() > bounds.end.getTime()) {
+    w2Range = formatUtcToSlashDate(bounds.end);
+  } else if (w2Start.getTime() === bounds.end.getTime()) {
+    w2Range = formatUtcToSlashDate(bounds.end);
+  } else {
+    w2Range = `${formatUtcToSlashDate(w2Start)} s.d ${formatUtcToSlashDate(bounds.end)}`;
+  }
+
+  return {
+    subWeek1: {
+      mingguKe: mggStart,
+      hariTanggal: w1Range,
+      tanggalTutup: formatUtcToSlashDate(w1End),
+    },
+    subWeek2: {
+      mingguKe: mggEnd,
+      hariTanggal: w2Range,
+      tanggalTutup: w2Close,
+    },
+  };
+}
+
+export function generateCustomPeriodSchedules(params: {
+  startDate: string;
+  endDate?: string;
+  jumlahPeriode?: number;
+}): DakPeriodSchedule[] {
+  const start = parseFlexibleDateToUtc(params.startDate);
+  if (!start) return [];
+
+  const schedules: DakPeriodSchedule[] = [];
+
+  if (params.jumlahPeriode && params.jumlahPeriode > 0) {
+    const count = Math.min(26, Math.max(1, Math.round(params.jumlahPeriode)));
+    for (let i = 0; i < count; i++) {
+      const pStart = addUtcDays(start, i * 14);
+      const pEnd = addUtcDays(pStart, 13); // tepat 14 hari inklusif
+      const periodeKe = i + 1;
+      const hariTanggal = `${formatUtcToSlashDate(pStart)} s.d ${formatUtcToSlashDate(pEnd)}`;
+      const { subWeek1, subWeek2 } = splitPeriodRangeIntoSubWeeks(hariTanggal, periodeKe);
+      schedules.push({
+        periodeKe,
+        mingguStart: subWeek1.mingguKe,
+        mingguEnd: subWeek2.mingguKe,
+        hariTanggal,
+        tanggalTutup: formatUtcToSlashDate(pEnd),
+        subWeek1,
+        subWeek2,
+      });
+    }
+    return schedules;
+  }
+
+  const parsedEnd = params.endDate ? parseFlexibleDateToUtc(params.endDate) : null;
+  const fallbackEnd = new Date(Date.UTC(start.getUTCFullYear(), 11, 31));
+  const finalEnd =
+    parsedEnd && parsedEnd.getTime() >= start.getTime()
+      ? parsedEnd
+      : fallbackEnd.getTime() >= start.getTime()
+      ? fallbackEnd
+      : addUtcDays(start, 13);
+
+  let cursor = start;
+  let idx = 0;
+  while (cursor.getTime() <= finalEnd.getTime() && idx < 26) {
+    const idealEnd = addUtcDays(cursor, 13);
+    const pEnd = idealEnd.getTime() <= finalEnd.getTime() ? idealEnd : finalEnd;
+    const periodeKe = idx + 1;
+    const hariTanggal =
+      cursor.getTime() === pEnd.getTime()
+        ? formatUtcToSlashDate(cursor)
+        : `${formatUtcToSlashDate(cursor)} s.d ${formatUtcToSlashDate(pEnd)}`;
+    const { subWeek1, subWeek2 } = splitPeriodRangeIntoSubWeeks(hariTanggal, periodeKe);
+    schedules.push({
+      periodeKe,
+      mingguStart: subWeek1.mingguKe,
+      mingguEnd: subWeek2.mingguKe,
+      hariTanggal,
+      tanggalTutup: formatUtcToSlashDate(pEnd),
+      subWeek1,
+      subWeek2,
+    });
+    cursor = addUtcDays(pEnd, 1);
+    idx++;
+  }
+
+  return schedules;
+}
+
+export function computeNextPeriodRangeAfter(prevHariTanggal: string): string | null {
+  const bounds = parsePeriodDateBounds(prevHariTanggal);
+  if (!bounds) return null;
+  const nextStart = addUtcDays(bounds.end, 1);
+  const nextEnd = addUtcDays(nextStart, 13); // 14 hari inklusif
+  return `${formatUtcToSlashDate(nextStart)} s.d ${formatUtcToSlashDate(nextEnd)}`;
+}
+
 /**
  * Helper to derive K / T / P code (K = Kepala Tukang, T = Tukang, P = Pekerja)
  */

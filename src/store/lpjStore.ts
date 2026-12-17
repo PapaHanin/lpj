@@ -17,6 +17,8 @@ import {
   DataSnapshot,
   MasterBahanItem,
   SubItem,
+  RabPdfAcuanSummary,
+  RabBuildingAcuan,
 } from '../types';
 import {
   INITIAL_PROFILE,
@@ -43,6 +45,8 @@ import {
   createDefaultWeeksForBangunan,
   DAK_FISIK_PERIODS_2026,
   LEGACY_SHIFTED_PERIOD_DATES_2026,
+  generateCustomPeriodSchedules,
+  computeNextPeriodRangeAfter,
   DEFAULT_WORKERS_BANGUNAN_1,
   DEFAULT_WORKERS_BANGUNAN_2,
   DEFAULT_WORKERS_BANGUNAN_3,
@@ -130,6 +134,17 @@ interface LpjState {
   selectedSubWeek: 1 | 2;
   customBahanList: CustomBahanItem[];
   masterBahanList: MasterBahanItem[];
+
+  // Acuan RAB PDF per Bangunan (Referensi % Upah & Daftar Bahan - Tidak Mengubah BKU)
+  rabPdfAcuan: RabPdfAcuanSummary | null;
+  rabBangunanMapping: Record<string, string>;
+  setRabPdfAcuan: (
+    summary: RabPdfAcuanSummary,
+    options?: { mode?: 'replace' | 'append'; targetBangunanId?: string }
+  ) => void;
+  mapBangunanToRab: (bangunanId: string, rabBangunanId: string) => void;
+  removeRabBuildingAcuan: (rabBangunanId: string) => void;
+  clearRabPdfAcuan: () => void;
 
   // Print & Toast States
   isPrintModalOpen: boolean;
@@ -334,6 +349,13 @@ interface LpjState {
   reorderAllWorkersByRole: () => void;
   addNewAbsenWeek: (weekNum: number, tanggal?: string, targetBangunanId?: string) => void;
   syncDakFisikSchedule: () => void;
+  regeneratePeriodsFromStartDate: (params: {
+    startDate: string;
+    endDate?: string;
+    jumlahPeriode?: number;
+    scope: 'current' | 'all';
+    targetBangunanId?: string;
+  }) => number;
   addCustomBahan: (item: Omit<CustomBahanItem, 'id'>) => void;
   deleteCustomBahan: (id: string) => void;
   addMasterBahan: (item: Omit<MasterBahanItem, 'id' | 'updatedAt'>) => void;
@@ -440,6 +462,8 @@ function buildSnapshotFromState(
     | 'absenTukangList'
     | 'customBahanList'
     | 'masterBahanList'
+    | 'rabPdfAcuan'
+    | 'rabBangunanMapping'
   >,
   label: string
 ): DataSnapshot {
@@ -454,6 +478,10 @@ function buildSnapshotFromState(
     absenTukangList: cloneForSnapshot(state.absenTukangList),
     customBahanList: cloneForSnapshot(state.customBahanList),
     masterBahanList: cloneForSnapshot(state.masterBahanList),
+    rabPdfAcuan: state.rabPdfAcuan ? cloneForSnapshot(state.rabPdfAcuan) : null,
+    rabBangunanMapping: state.rabBangunanMapping
+      ? cloneForSnapshot(state.rabBangunanMapping)
+      : {},
   };
 }
 
@@ -468,11 +496,91 @@ function pushUndoSnapshot(
     | 'absenTukangList'
     | 'customBahanList'
     | 'masterBahanList'
+    | 'rabPdfAcuan'
+    | 'rabBangunanMapping'
   >,
   label: string
 ): DataSnapshot[] {
   const snap = buildSnapshotFromState(state, label);
   return [snap, ...(state.undoSnapshots || [])].slice(0, MAX_UNDO_SNAPSHOTS);
+}
+
+const RAB_STOP_WORDS = new Set([
+  'pembangunan',
+  'rehabilitasi',
+  'rehab',
+  'ruang',
+  'gedung',
+  'bangunan',
+  'sekolah',
+  'dan',
+  'atau',
+  'dengan',
+  'pekerjaan',
+  'unit',
+  'sd',
+  'smp',
+  'sma',
+  'smk',
+]);
+
+function tokenizeRabBuildingName(name: string): string[] {
+  return (name || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 2 && !RAB_STOP_WORDS.has(w));
+}
+
+function autoMatchRabBuildings(
+  bangunanList: BangunanProyek[],
+  rabBuildings: RabBuildingAcuan[],
+  existingMapping: Record<string, string> = {}
+): Record<string, string> {
+  const nextMap: Record<string, string> = {};
+  if (!rabBuildings || rabBuildings.length === 0) return nextMap;
+
+  const validRabIdSet = new Set(rabBuildings.map((r) => r.id));
+
+  bangunanList.forEach((b, idx) => {
+    const prevId = existingMapping[b.id];
+    if (prevId && validRabIdSet.has(prevId)) {
+      nextMap[b.id] = prevId;
+      return;
+    }
+
+    const bTokens = tokenizeRabBuildingName(b.nama);
+    let bestId = '';
+    let bestScore = 0;
+
+    rabBuildings.forEach((rab) => {
+      const rLower = (rab.bangunanNama || '').toLowerCase();
+      const bLower = (b.nama || '').toLowerCase();
+      if (rLower && bLower && (rLower === bLower || rLower.includes(bLower) || bLower.includes(rLower))) {
+        bestId = rab.id;
+        bestScore = 999;
+        return;
+      }
+      const rTokens = tokenizeRabBuildingName(rab.bangunanNama);
+      const overlap = bTokens.filter((t) => rTokens.includes(t)).length;
+      if (overlap > bestScore) {
+        bestScore = overlap;
+        bestId = rab.id;
+      }
+    });
+
+    if (bestId && bestScore > 0) {
+      nextMap[b.id] = bestId;
+    } else if (rabBuildings.length === 1) {
+      nextMap[b.id] = rabBuildings[0].id;
+    } else if (idx < rabBuildings.length) {
+      nextMap[b.id] = rabBuildings[idx].id;
+    } else {
+      nextMap[b.id] = rabBuildings[0].id;
+    }
+  });
+
+  return nextMap;
 }
 
 function matchDetectedTaxNominal(
@@ -920,6 +1028,8 @@ export const useLpjStore = create<LpjState>()(
       selectedSubWeek: 1,
       customBahanList: [],
       masterBahanList: INITIAL_MASTER_BAHAN_LIST,
+      rabPdfAcuan: null,
+      rabBangunanMapping: {},
 
       isPrintModalOpen: false,
       printModalDocTitle: 'Buku Kas Umum (BKU)',
@@ -975,6 +1085,14 @@ export const useLpjStore = create<LpjState>()(
             masterBahanList: target.masterBahanList
               ? cloneForSnapshot(target.masterBahanList)
               : state.masterBahanList,
+            rabPdfAcuan:
+              target.rabPdfAcuan !== undefined
+                ? cloneForSnapshot(target.rabPdfAcuan)
+                : state.rabPdfAcuan,
+            rabBangunanMapping:
+              target.rabBangunanMapping !== undefined
+                ? cloneForSnapshot(target.rabBangunanMapping)
+                : state.rabBangunanMapping,
             undoSnapshots: nextUndo,
             redoSnapshots: nextRedo,
           };
@@ -1021,6 +1139,14 @@ export const useLpjStore = create<LpjState>()(
             masterBahanList: target.masterBahanList
               ? cloneForSnapshot(target.masterBahanList)
               : state.masterBahanList,
+            rabPdfAcuan:
+              target.rabPdfAcuan !== undefined
+                ? cloneForSnapshot(target.rabPdfAcuan)
+                : state.rabPdfAcuan,
+            rabBangunanMapping:
+              target.rabBangunanMapping !== undefined
+                ? cloneForSnapshot(target.rabBangunanMapping)
+                : state.rabBangunanMapping,
             undoSnapshots: nextUndo,
             redoSnapshots: nextRedo,
             toast: {
@@ -1071,6 +1197,14 @@ export const useLpjStore = create<LpjState>()(
             masterBahanList: target.masterBahanList
               ? cloneForSnapshot(target.masterBahanList)
               : state.masterBahanList,
+            rabPdfAcuan:
+              target.rabPdfAcuan !== undefined
+                ? cloneForSnapshot(target.rabPdfAcuan)
+                : state.rabPdfAcuan,
+            rabBangunanMapping:
+              target.rabBangunanMapping !== undefined
+                ? cloneForSnapshot(target.rabBangunanMapping)
+                : state.rabBangunanMapping,
             undoSnapshots: nextUndo,
             redoSnapshots: nextRedo,
             toast: {
@@ -1337,6 +1471,8 @@ export const useLpjStore = create<LpjState>()(
               masterBahanList: Array.isArray(data.masterBahanList)
                 ? data.masterBahanList
                 : INITIAL_MASTER_BAHAN_LIST,
+              rabPdfAcuan: data.rabPdfAcuan || null,
+              rabBangunanMapping: data.rabBangunanMapping || {},
               hideDaftarBarang: Boolean(data.hideDaftarBarang),
               hideDaftarTukang: Boolean(data.hideDaftarTukang),
               isBlankReset: false,
@@ -2915,6 +3051,8 @@ export const useLpjStore = create<LpjState>()(
           selectedAbsenWeekId: 'absen-minggu-4',
           customBahanList: [],
           masterBahanList: [],
+          rabPdfAcuan: null,
+          rabBangunanMapping: {},
           hideDaftarBarang: false,
           hideDaftarTukang: false,
           toast: {
@@ -3514,6 +3652,129 @@ export const useLpjStore = create<LpjState>()(
           };
         }),
 
+      regeneratePeriodsFromStartDate: (params) => {
+        const schedules = generateCustomPeriodSchedules({
+          startDate: params.startDate,
+          endDate: params.endDate,
+          jumlahPeriode: params.jumlahPeriode,
+        });
+        if (schedules.length === 0) return 0;
+
+        set((state) => {
+          const targetIds = new Set(
+            params.scope === 'all'
+              ? state.bangunanList.map((b) => b.id)
+              : [params.targetBangunanId || state.selectedBangunanId || 'bangunan-1']
+          );
+
+          const untouchedWeeks = state.absenTukangList.filter(
+            (w) => !targetIds.has(w.bangunanId || 'bangunan-1')
+          );
+
+          const regeneratedWeeks: AbsenMingguanTukang[] = [];
+          const keptIds = new Set<string>(untouchedWeeks.map((w) => w.id));
+          let firstTargetPeriodeId: string | null = null;
+
+          for (const b of state.bangunanList) {
+            if (!targetIds.has(b.id)) continue;
+
+            const existingWeeks = state.absenTukangList
+              .filter((w) => (w.bangunanId || 'bangunan-1') === b.id)
+              .slice()
+              .sort(
+                (a, b2) =>
+                  (a.periodeKe || a.mingguKe || 0) - (b2.periodeKe || b2.mingguKe || 0)
+              );
+
+            const latestWeek = existingWeeks[0];
+            const baseWorkers: PekerjaTukang[] =
+              latestWeek?.pekerja && latestWeek.pekerja.length > 0
+                ? latestWeek.pekerja
+                : state.isBlankReset
+                ? []
+                : b.id === 'bangunan-2'
+                ? DEFAULT_WORKERS_BANGUNAN_2
+                : b.id === 'bangunan-3'
+                ? DEFAULT_WORKERS_BANGUNAN_3
+                : DEFAULT_WORKERS_BANGUNAN_1;
+
+            for (const sched of schedules) {
+              const matched = existingWeeks.find(
+                (w) => (w.periodeKe || w.mingguKe || 1) === sched.periodeKe
+              );
+              let id =
+                matched?.id ||
+                (b.id === 'bangunan-1' && sched.periodeKe === 1
+                  ? 'absen-minggu-4'
+                  : b.id === 'bangunan-1' && sched.periodeKe === 2
+                  ? 'absen-minggu-2'
+                  : `absen-${b.id}-p${sched.periodeKe}`);
+
+              if (keptIds.has(id)) {
+                id = `absen-${b.id}-p${sched.periodeKe}-${Date.now()}`;
+              }
+              keptIds.add(id);
+
+              if (!firstTargetPeriodeId && b.id === (params.targetBangunanId || state.selectedBangunanId || b.id)) {
+                firstTargetPeriodeId = id;
+              }
+
+              if (matched) {
+                regeneratedWeeks.push({
+                  ...matched,
+                  id,
+                  bangunanId: b.id,
+                  proyek: b.nama,
+                  lokasi: b.lokasi || matched.lokasi || '',
+                  periodeKe: sched.periodeKe,
+                  mingguKe: sched.periodeKe,
+                  hariTanggal: sched.hariTanggal,
+                  pekerja: sortWorkersByRoleHierarchy(matched.pekerja || baseWorkers),
+                });
+              } else {
+                regeneratedWeeks.push({
+                  id,
+                  bangunanId: b.id,
+                  proyek: b.nama,
+                  namaSekolah: state.profile.namaSekolah || '',
+                  lokasi: b.lokasi || '',
+                  periodeKe: sched.periodeKe,
+                  mingguKe: sched.periodeKe,
+                  hariTanggal: sched.hariTanggal,
+                  hariLibur: ['m1_7', 'm2_7'],
+                  pekerja: sortWorkersByRoleHierarchy(
+                    baseWorkers.map((p, idx) => ({
+                      ...p,
+                      id: `${p.id}-p${sched.periodeKe}-${idx + 1}`,
+                      hariKerja: { ...p.hariKerja },
+                    }))
+                  ),
+                });
+              }
+            }
+          }
+
+          const finalAbsenList = [...untouchedWeeks, ...regeneratedWeeks];
+          const selectedStillExists = finalAbsenList.some(
+            (w) => w.id === state.selectedAbsenWeekId
+          );
+
+          return {
+            undoSnapshots: pushUndoSnapshot(
+              state,
+              `Atur Tanggal Periode (${params.startDate})`
+            ),
+            redoSnapshots: [],
+            absenTukangList: finalAbsenList,
+            selectedAbsenWeekId: selectedStillExists
+              ? state.selectedAbsenWeekId
+              : firstTargetPeriodeId || finalAbsenList[0]?.id || state.selectedAbsenWeekId,
+          };
+        });
+
+        return schedules.length;
+      },
+
       addNewAbsenWeek: (weekNum, tanggal, targetBangunanId) =>
         set((state) => {
           const activeBangunanId =
@@ -3524,9 +3785,13 @@ export const useLpjStore = create<LpjState>()(
           const newId = `absen-${activeBangunanId}-p${weekNum}-${Date.now()}`;
 
           // Ambil pekerja dari periode sebelumnya di bangunan yang sama, atau fallback
-          const weeksInBangunan = state.absenTukangList.filter(
-            (w) => (w.bangunanId || 'bangunan-1') === activeBangunanId
-          );
+          const weeksInBangunan = state.absenTukangList
+            .filter((w) => (w.bangunanId || 'bangunan-1') === activeBangunanId)
+            .slice()
+            .sort(
+              (a, b) =>
+                (a.periodeKe || a.mingguKe || 0) - (b.periodeKe || b.mingguKe || 0)
+            );
           const lastWeek =
             weeksInBangunan[weeksInBangunan.length - 1] || weeksInBangunan[0];
           const basePekerja =
@@ -3547,6 +3812,9 @@ export const useLpjStore = create<LpjState>()(
 
           const mggStart = (weekNum - 1) * 2 + 1;
           const mggEnd = weekNum * 2;
+          const nextRangeFromPrev = lastWeek?.hariTanggal
+            ? computeNextPeriodRangeAfter(lastWeek.hariTanggal)
+            : null;
           const matchedSched = DAK_FISIK_PERIODS_2026.find(
             (s) => s.periodeKe === weekNum
           );
@@ -3565,6 +3833,7 @@ export const useLpjStore = create<LpjState>()(
             mingguKe: weekNum,
             hariTanggal:
               tanggal ||
+              nextRangeFromPrev ||
               matchedSched?.hariTanggal ||
               `Periode ${weekNum} (Minggu ${mggStart} s.d ${mggEnd})`,
             pekerja: clonedPekerja,
@@ -3603,6 +3872,109 @@ export const useLpjStore = create<LpjState>()(
           undoSnapshots: pushUndoSnapshot(state, 'Hapus Bahan Custom'),
           redoSnapshots: [],
           customBahanList: state.customBahanList.filter((b) => b.id !== id),
+        })),
+
+      setRabPdfAcuan: (summary, options) =>
+        set((state) => {
+          const mode = options?.mode || 'replace';
+          const prevAcuan = state.rabPdfAcuan;
+          const nextBangunanList =
+            mode === 'append' && prevAcuan
+              ? [...prevAcuan.bangunan, ...summary.bangunan]
+              : summary.bangunan;
+
+          const nextFileNames =
+            mode === 'append' && prevAcuan
+              ? Array.from(
+                  new Set([
+                    ...prevAcuan.fileName.split(' + ').filter(Boolean),
+                    summary.fileName,
+                  ])
+                ).join(' + ')
+              : summary.fileName;
+
+          const nextAcuan: RabPdfAcuanSummary = {
+            fileName: nextFileNames,
+            uploadedAt: summary.uploadedAt,
+            tahunAnggaran: summary.tahunAnggaran || prevAcuan?.tahunAnggaran,
+            catatanUmum: summary.catatanUmum || prevAcuan?.catatanUmum,
+            bangunan: nextBangunanList,
+          };
+
+          const baseMapping =
+            mode === 'append' ? { ...(state.rabBangunanMapping || {}) } : {};
+
+          if (options?.targetBangunanId && summary.bangunan.length > 0) {
+            baseMapping[options.targetBangunanId] = summary.bangunan[0].id;
+          }
+
+          const nextMapping = autoMatchRabBuildings(
+            state.bangunanList,
+            nextBangunanList,
+            baseMapping
+          );
+
+          return {
+            undoSnapshots: pushUndoSnapshot(
+              state,
+              `Simpan Acuan RAB PDF (${summary.fileName})`
+            ),
+            redoSnapshots: [],
+            rabPdfAcuan: nextAcuan,
+            rabBangunanMapping: nextMapping,
+          };
+        }),
+
+      mapBangunanToRab: (bangunanId, rabBangunanId) =>
+        set((state) => ({
+          rabBangunanMapping: {
+            ...(state.rabBangunanMapping || {}),
+            [bangunanId]: rabBangunanId,
+          },
+        })),
+
+      removeRabBuildingAcuan: (rabBangunanId) =>
+        set((state) => {
+          if (!state.rabPdfAcuan) return state;
+          const remaining = state.rabPdfAcuan.bangunan.filter(
+            (b) => b.id !== rabBangunanId
+          );
+          if (remaining.length === 0) {
+            return {
+              undoSnapshots: pushUndoSnapshot(state, 'Hapus Acuan RAB PDF'),
+              redoSnapshots: [],
+              rabPdfAcuan: null,
+              rabBangunanMapping: {},
+            };
+          }
+          const remainingIds = new Set(remaining.map((r) => r.id));
+          const cleanedMapping: Record<string, string> = {};
+          Object.entries(state.rabBangunanMapping || {}).forEach(([bId, rId]) => {
+            if (remainingIds.has(rId)) {
+              cleanedMapping[bId] = rId;
+            }
+          });
+          return {
+            undoSnapshots: pushUndoSnapshot(state, 'Hapus 1 Bangunan Acuan RAB'),
+            redoSnapshots: [],
+            rabPdfAcuan: {
+              ...state.rabPdfAcuan,
+              bangunan: remaining,
+            },
+            rabBangunanMapping: autoMatchRabBuildings(
+              state.bangunanList,
+              remaining,
+              cleanedMapping
+            ),
+          };
+        }),
+
+      clearRabPdfAcuan: () =>
+        set((state) => ({
+          undoSnapshots: pushUndoSnapshot(state, 'Hapus Semua Acuan RAB PDF'),
+          redoSnapshots: [],
+          rabPdfAcuan: null,
+          rabBangunanMapping: {},
         })),
 
       addMasterBahan: (item) =>

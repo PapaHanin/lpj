@@ -15,6 +15,9 @@ import {
   LEGACY_SHIFTED_PERIOD_DATES_2026,
   ALL_WEEKS_2026,
   createDefaultWeeksForBangunan,
+  extractPeriodStartIsoDate,
+  generateCustomPeriodSchedules,
+  splitPeriodRangeIntoSubWeeks,
   getKodeMtp,
   getRoleRank,
   sortWorkersByRoleHierarchy,
@@ -54,6 +57,7 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { HariKerjaRecord, PekerjaTukang, BangunanProyek } from '../types';
+import { RabPdfAcuanPanel } from './RabPdfAcuanPanel';
 
 export const DaftarTukangTab: React.FC = () => {
   const {
@@ -88,6 +92,7 @@ export const DaftarTukangTab: React.FC = () => {
     reorderAllWorkersByRole,
     addNewAbsenWeek,
     syncDakFisikSchedule,
+    regeneratePeriodsFromStartDate,
     showToast,
   } = useLpjStore();
 
@@ -298,6 +303,14 @@ export const DaftarTukangTab: React.FC = () => {
   const [editBangunanLokasi, setEditBangunanLokasi] = useState('');
   const [editBangunanKeterangan, setEditBangunanKeterangan] = useState('');
 
+  // Modal Atur Ulang Tanggal Periode (untuk sekolah yang mulai kerja di bulan berbeda, misal November)
+  const [isPeriodDateModalOpen, setIsPeriodDateModalOpen] = useState(false);
+  const [periodStartInput, setPeriodStartInput] = useState('2026-11-02');
+  const [periodEndMode, setPeriodEndMode] = useState<'endDate' | 'count'>('endDate');
+  const [periodEndInput, setPeriodEndInput] = useState('2026-12-31');
+  const [periodCountInput, setPeriodCountInput] = useState<number>(4);
+  const [periodScope, setPeriodScope] = useState<'current' | 'all'>('current');
+
   // Editing Worker State
   const [editingWorker, setEditingWorker] = useState<{
     id: string;
@@ -393,18 +406,116 @@ export const DaftarTukangTab: React.FC = () => {
   const activeGrandTotal = is1Week ? grandTotalUpah1Minggu : grandTotalUpah;
 
   const pertanggal1Week = useMemo(() => {
-    if (currentSchedule) {
-      return formatToSlashDate(
-        currentSubWeek === 1
-          ? currentSchedule.subWeek1.hariTanggal
-          : currentSchedule.subWeek2.hariTanggal
+    const split = splitPeriodRangeIntoSubWeeks(pertanggal, periodeKe);
+    return formatToSlashDate(
+      currentSubWeek === 1 ? split.subWeek1.hariTanggal : split.subWeek2.hariTanggal
+    );
+  }, [pertanggal, periodeKe, currentSubWeek]);
+
+  // Daftar semua periode & sub-minggu dinamis milik bangunan aktif (mengikuti tanggal mulai masing-masing bangunan)
+  const dynamicPeriodsForCurrentBangunan = useMemo(() => {
+    return weeksForCurrentBangunan.map((w) => {
+      const pNum = w.periodeKe || w.mingguKe || 1;
+      const ms = (pNum - 1) * 2 + 1;
+      const me = pNum * 2;
+      const formattedRaw = w.hariTanggal ? formatToSlashDate(w.hariTanggal) : '';
+      const resolvedRange =
+        formattedRaw &&
+        !formattedRaw.includes('2023') &&
+        !LEGACY_SHIFTED_PERIOD_DATES_2026.has(formattedRaw)
+          ? formattedRaw
+          : DAK_FISIK_PERIODS_2026.find((s) => s.periodeKe === pNum)?.hariTanggal ||
+            `Periode ${pNum}`;
+      const subWeeks = splitPeriodRangeIntoSubWeeks(resolvedRange, pNum);
+      return {
+        weekId: w.id,
+        periodeKe: pNum,
+        mingguStart: ms,
+        mingguEnd: me,
+        hariTanggal: resolvedRange,
+        subWeek1: subWeeks.subWeek1,
+        subWeek2: subWeeks.subWeek2,
+      };
+    });
+  }, [weeksForCurrentBangunan]);
+
+  const realizedUpahBangunanIni = useMemo(() => {
+    return weeksForCurrentBangunan.reduce((accWeek, week) => {
+      const weekTotal = (week.pekerja || []).reduce(
+        (accW, p) => accW + calculateUpahJumlah(p),
+        0
       );
+      return accWeek + weekTotal;
+    }, 0);
+  }, [weeksForCurrentBangunan]);
+
+  const dynamicWeeksForCurrentBangunan = useMemo(() => {
+    return dynamicPeriodsForCurrentBangunan.flatMap((p) => [
+      {
+        weekId: p.weekId,
+        weekNum: p.subWeek1.mingguKe,
+        periodeKe: p.periodeKe,
+        subWeek: 1 as const,
+        hariTanggal: p.subWeek1.hariTanggal,
+        label: `Minggu ke-${p.subWeek1.mingguKe} (${p.subWeek1.hariTanggal})`,
+      },
+      {
+        weekId: p.weekId,
+        weekNum: p.subWeek2.mingguKe,
+        periodeKe: p.periodeKe,
+        subWeek: 2 as const,
+        hariTanggal: p.subWeek2.hariTanggal,
+        label: `Minggu ke-${p.subWeek2.mingguKe} (${p.subWeek2.hariTanggal})`,
+      },
+    ]);
+  }, [dynamicPeriodsForCurrentBangunan]);
+
+  const customPeriodPreview = useMemo(() => {
+    return generateCustomPeriodSchedules({
+      startDate: periodStartInput,
+      endDate: periodEndMode === 'endDate' ? periodEndInput : undefined,
+      jumlahPeriode: periodEndMode === 'count' ? periodCountInput : undefined,
+    });
+  }, [periodStartInput, periodEndMode, periodEndInput, periodCountInput]);
+
+  const handleOpenPeriodDateModal = () => {
+    const firstRange =
+      dynamicPeriodsForCurrentBangunan[0]?.hariTanggal ||
+      currentAbsen.hariTanggal ||
+      '19/08/2026 s.d 01/09/2026';
+    setPeriodStartInput(extractPeriodStartIsoDate(firstRange, '2026-11-02'));
+    setPeriodEndMode('endDate');
+    setPeriodEndInput('2026-12-31');
+    setPeriodScope('current');
+    setIsPeriodDateModalOpen(true);
+  };
+
+  const handleApplyCustomPeriodDates = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (customPeriodPreview.length === 0) {
+      showToast({
+        type: 'warning',
+        title: 'Tanggal Tidak Valid',
+        message: 'Pastikan tanggal mulai (dan tanggal selesai) sudah diisi dengan benar.',
+      });
+      return;
     }
-    if (currentAbsen.hariTanggal) {
-      return formatToSlashDate(currentAbsen.hariTanggal);
-    }
-    return `Minggu ke-${activeWeekNum}`;
-  }, [currentSchedule, currentSubWeek, currentAbsen.hariTanggal, activeWeekNum]);
+    const createdCount = regeneratePeriodsFromStartDate({
+      startDate: periodStartInput,
+      endDate: periodEndMode === 'endDate' ? periodEndInput : undefined,
+      jumlahPeriode: periodEndMode === 'count' ? periodCountInput : undefined,
+      scope: periodScope,
+      targetBangunanId: currentBangunan.id,
+    });
+    setIsPeriodDateModalOpen(false);
+    showToast({
+      type: 'success',
+      title: 'Tanggal Periode Diperbarui',
+      message: `${createdCount} periode (14 hari/periode) berhasil diatur mulai ${customPeriodPreview[0].hariTanggal.split(' s.d ')[0]} untuk ${
+        periodScope === 'all' ? 'semua bangunan' : currentBangunan.nama
+      }.`,
+    });
+  };
 
   // Extract end date in DD/MM/YYYY for "Tanggal ....." at bottom right
   const tanggalTtdMingguan = useMemo(() => {
@@ -796,8 +907,23 @@ export const DaftarTukangTab: React.FC = () => {
     updatePekerjaAttendance(currentAbsen.id, pekerjaId, day, nextVal);
   };
 
-  // Pilih Minggu spesifik (1 s.d 20) secara tersinkronisasi
+  // Pilih Minggu spesifik secara tersinkronisasi mengikuti jadwal bangunan aktif
   const handleSelectWeekNumber = (targetWeekNum: number) => {
+    const dynamicItem = dynamicWeeksForCurrentBangunan.find(
+      (s) => s.weekNum === targetWeekNum
+    );
+    if (dynamicItem) {
+      setFormatRekapTukang('1_minggu');
+      setSelectedSubWeek(dynamicItem.subWeek);
+      setSelectedAbsenWeekId(dynamicItem.weekId);
+      showToast({
+        type: 'info',
+        title: `Minggu Ke-${dynamicItem.weekNum}`,
+        message: `Menampilkan rekapitulasi upah Minggu Ke-${dynamicItem.weekNum} (${dynamicItem.hariTanggal})`,
+      });
+      return;
+    }
+
     const sched = ALL_WEEKS_2026.find((s) => s.weekNum === targetWeekNum);
     if (sched) {
       setFormatRekapTukang('1_minggu');
@@ -1461,6 +1587,12 @@ export const DaftarTukangTab: React.FC = () => {
         </div>
       </div>
 
+      {/* Section 1B: Upload & Acuan RAB PDF per Bangunan (Non-Printable, Referensi Saja) */}
+      <RabPdfAcuanPanel
+        currentBangunan={currentBangunan}
+        realizedUpahBangunanIni={realizedUpahBangunanIni}
+      />
+
       {/* Section 2: Week Toolbar for the selected building (Non-Printable) */}
       <div className="bg-[#240838]/90 border border-purple-800/60 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-xl print:hidden">
         {/* Left: Week Selector & Week Add for Current Building */}
@@ -1473,48 +1605,13 @@ export const DaftarTukangTab: React.FC = () => {
           <div className="relative">
             {!is1Week ? (
               <select
-                value={periodeKe}
-                onChange={(e) => {
-                  const targetPNum = Number(e.target.value);
-                  const matchedWeek = weeksForCurrentBangunan.find(
-                    (w) => (w.periodeKe || w.mingguKe || 1) === targetPNum
-                  );
-                  if (matchedWeek) {
-                    setSelectedAbsenWeekId(matchedWeek.id);
-                  } else {
-                    const sched = DAK_FISIK_PERIODS_2026.find((s) => s.periodeKe === targetPNum);
-                    if (sched) {
-                      const newId = `absen-${currentBangunan.id}-p${sched.periodeKe}`;
-                      const baseWorkers = (weeksForCurrentBangunan[0]?.pekerja || currentAbsen.pekerja || []).map((p) => ({
-                        ...p,
-                        id: `${p.id}-p${sched.periodeKe}`,
-                        hariKerja: { ...p.hariKerja },
-                      }));
-                      useLpjStore.setState((state) => ({
-                        absenTukangList: [
-                          ...state.absenTukangList,
-                          {
-                            id: newId,
-                            bangunanId: currentBangunan.id,
-                            proyek: currentBangunan.nama,
-                            lokasi: currentBangunan.lokasi || '',
-                            periodeKe: sched.periodeKe,
-                            mingguKe: sched.periodeKe,
-                            hariTanggal: sched.hariTanggal,
-                            pekerja: baseWorkers,
-                            hariLibur: ['m1_7', 'm2_7'],
-                          },
-                        ],
-                        selectedAbsenWeekId: newId,
-                      }));
-                    }
-                  }
-                }}
+                value={currentAbsen.id}
+                onChange={(e) => setSelectedAbsenWeekId(e.target.value)}
                 className="appearance-none bg-[#160424] border border-purple-700/80 rounded-lg px-3 py-1.5 pr-8 text-xs font-semibold text-white focus:outline-none focus:border-amber-400 shadow-sm cursor-pointer"
               >
-                {DAK_FISIK_PERIODS_2026.map((sched) => (
-                  <option key={`p-${sched.periodeKe}`} value={sched.periodeKe}>
-                    Periode {sched.periodeKe} (Minggu {sched.mingguStart} & {sched.mingguEnd}) - {sched.hariTanggal}
+                {dynamicPeriodsForCurrentBangunan.map((p) => (
+                  <option key={p.weekId} value={p.weekId}>
+                    Periode {p.periodeKe} (Minggu {p.mingguStart} & {p.mingguEnd}) - {p.hariTanggal}
                   </option>
                 ))}
               </select>
@@ -1524,8 +1621,8 @@ export const DaftarTukangTab: React.FC = () => {
                 onChange={(e) => handleSelectWeekNumber(Number(e.target.value))}
                 className="appearance-none bg-[#160424] border border-cyan-500/80 rounded-lg px-3 py-1.5 pr-8 text-xs font-semibold text-white focus:outline-none focus:border-amber-400 shadow-sm cursor-pointer"
               >
-                {ALL_WEEKS_2026.map((item) => (
-                  <option key={`mgg-${item.weekNum}`} value={item.weekNum}>
+                {dynamicWeeksForCurrentBangunan.map((item) => (
+                  <option key={`mgg-${item.weekNum}-${item.weekId}`} value={item.weekNum}>
                     {item.label}
                   </option>
                 ))}
@@ -1533,6 +1630,16 @@ export const DaftarTukangTab: React.FC = () => {
             )}
             <ChevronDown className="w-3.5 h-3.5 text-purple-300 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           </div>
+
+          <button
+            type="button"
+            onClick={handleOpenPeriodDateModal}
+            className="flex items-center space-x-1.5 px-3 py-1.5 text-xs bg-amber-400 hover:bg-amber-300 text-purple-950 rounded-lg transition border border-amber-500 cursor-pointer font-extrabold shadow-sm"
+            title="Atur ulang tanggal mulai pembangunan (misal mulai November, Oktober, atau tanggal khusus sekolah ini)"
+          >
+            <CalendarCheck className="w-3.5 h-3.5 text-purple-950" />
+            <span>Atur Tanggal Periode</span>
+          </button>
 
           <button
             onClick={handleCreateNewWeek}
@@ -1563,10 +1670,10 @@ export const DaftarTukangTab: React.FC = () => {
           <button
             onClick={handleResetToScreenshotDefault}
             className="flex items-center space-x-1 px-2.5 py-1.5 text-xs bg-purple-900/60 hover:bg-purple-800 text-amber-300 rounded-lg transition border border-amber-400/40 cursor-pointer font-semibold"
-            title="Sinkronkan seluruh 10 periode DAK Fisik (19 Agustus - 31 Desember 2026) untuk semua bangunan"
+            title="Kembalikan seluruh jadwal 10 periode default (19 Agustus - 31 Desember 2026) untuk semua bangunan"
           >
             <RotateCcw className="w-3 h-3 text-amber-400" />
-            <span>Sinkron Jadwal 2026</span>
+            <span>Default 19 Agt 2026</span>
           </button>
         </div>
 
@@ -2890,6 +2997,200 @@ export const DaftarTukangTab: React.FC = () => {
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Atur Ulang Tanggal Periode Kerja */}
+      {isPeriodDateModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
+          <div className="bg-[#210633] border border-amber-400/50 rounded-2xl w-full max-w-lg p-6 text-white shadow-2xl relative max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-base font-extrabold text-amber-300 flex items-center space-x-2">
+                <CalendarCheck className="w-5 h-5 text-amber-400" />
+                <span>Atur Tanggal Mulai Periode (14 Hari)</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsPeriodDateModalOpen(false)}
+                className="text-purple-300 hover:text-white p-1 rounded-lg cursor-pointer"
+                aria-label="Tutup"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleApplyCustomPeriodDates} className="space-y-4 text-xs">
+              <div>
+                <label className="block text-purple-200 font-bold mb-1.5">
+                  Tanggal Mulai Pekerjaan (Hari 1 Periode 1)
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={periodStartInput}
+                  onChange={(e) => setPeriodStartInput(e.target.value)}
+                  className="w-full bg-[#160424] border border-purple-700 rounded-lg px-3 py-2 text-white font-mono focus:outline-none focus:border-amber-400"
+                />
+                <div className="flex flex-wrap gap-1.5 mt-2">
+                  {[
+                    { label: '19 Agt 2026', val: '2026-08-19' },
+                    { label: '1 Sep 2026', val: '2026-09-01' },
+                    { label: '1 Okt 2026', val: '2026-10-01' },
+                    { label: '1 Nov 2026', val: '2026-11-01' },
+                    { label: '2 Nov 2026', val: '2026-11-02' },
+                  ].map((preset) => (
+                    <button
+                      key={preset.val}
+                      type="button"
+                      onClick={() => setPeriodStartInput(preset.val)}
+                      className={`px-2.5 py-1 rounded-md text-[11px] font-bold border transition cursor-pointer ${
+                        periodStartInput === preset.val
+                          ? 'bg-amber-400 text-purple-950 border-amber-400'
+                          : 'bg-[#160424] text-purple-200 border-purple-800 hover:border-amber-400/60'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="bg-[#160424]/70 border border-purple-800/80 rounded-xl p-3 space-y-2.5">
+                <span className="block text-purple-200 font-bold">Batas Akhir Periode</span>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPeriodEndMode('endDate')}
+                    className={`py-2 px-3 rounded-lg font-bold border text-xs transition cursor-pointer ${
+                      periodEndMode === 'endDate'
+                        ? 'bg-amber-400 text-purple-950 border-amber-400'
+                        : 'bg-[#1b052b] text-purple-300 border-purple-800'
+                    }`}
+                  >
+                    Sampai Tanggal Selesai
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPeriodEndMode('count')}
+                    className={`py-2 px-3 rounded-lg font-bold border text-xs transition cursor-pointer ${
+                      periodEndMode === 'count'
+                        ? 'bg-amber-400 text-purple-950 border-amber-400'
+                        : 'bg-[#1b052b] text-purple-300 border-purple-800'
+                    }`}
+                  >
+                    Jumlah Periode (x14 Hari)
+                  </button>
+                </div>
+
+                {periodEndMode === 'endDate' ? (
+                  <div>
+                    <label className="block text-[11px] text-purple-300 mb-1">
+                      Tanggal Selesai Pekerjaan / Tutup Tahun
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      value={periodEndInput}
+                      onChange={(e) => setPeriodEndInput(e.target.value)}
+                      className="w-full bg-[#1b052b] border border-purple-700 rounded-lg px-3 py-1.5 text-white font-mono focus:outline-none focus:border-amber-400"
+                    />
+                  </div>
+                ) : (
+                  <div>
+                    <label className="block text-[11px] text-purple-300 mb-1">
+                      Jumlah Periode (1 Periode = 2 Minggu / 14 Hari)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={26}
+                      required
+                      value={periodCountInput}
+                      onChange={(e) => setPeriodCountInput(Math.max(1, Number(e.target.value) || 1))}
+                      className="w-full bg-[#1b052b] border border-purple-700 rounded-lg px-3 py-1.5 text-white font-mono focus:outline-none focus:border-amber-400"
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div className="bg-[#160424]/70 border border-purple-800/80 rounded-xl p-3 space-y-2">
+                <span className="block text-purple-200 font-bold">Terapkan Ke Bangunan</span>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPeriodScope('current')}
+                    className={`py-2 px-2.5 rounded-lg font-bold border text-xs transition cursor-pointer truncate ${
+                      periodScope === 'current'
+                        ? 'bg-amber-400 text-purple-950 border-amber-400'
+                        : 'bg-[#1b052b] text-purple-300 border-purple-800'
+                    }`}
+                    title={currentBangunan.nama}
+                  >
+                    Bangunan Ini Saja
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPeriodScope('all')}
+                    className={`py-2 px-2.5 rounded-lg font-bold border text-xs transition cursor-pointer ${
+                      periodScope === 'all'
+                        ? 'bg-amber-400 text-purple-950 border-amber-400'
+                        : 'bg-[#1b052b] text-purple-300 border-purple-800'
+                    }`}
+                  >
+                    Semua Bangunan ({bangunanList.length})
+                  </button>
+                </div>
+                <p className="text-[11px] text-purple-300/90 leading-snug">
+                  Nama tukang, upah harian, dan isian absensi pada periode yang sudah ada tetap dipertahankan.
+                </p>
+              </div>
+
+              {/* Preview hasil tanggal */}
+              <div className="bg-[#160424] border border-purple-800 rounded-xl p-3">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="font-bold text-amber-300">
+                    Pratinjau Jadwal ({customPeriodPreview.length} Periode)
+                  </span>
+                  <span className="text-[10px] text-purple-300">14 Hari / Periode</span>
+                </div>
+                {customPeriodPreview.length > 0 ? (
+                  <div className="max-h-36 overflow-y-auto space-y-1 pr-1 font-mono text-[11px]">
+                    {customPeriodPreview.map((p) => (
+                      <div
+                        key={`prev-p-${p.periodeKe}`}
+                        className="flex items-center justify-between bg-[#210633]/80 px-2.5 py-1 rounded border border-purple-900/60"
+                      >
+                        <span className="text-amber-300 font-bold">
+                          P{p.periodeKe} (Mgg {p.mingguStart}–{p.mingguEnd})
+                        </span>
+                        <span className="text-white">{p.hariTanggal}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-rose-300">
+                    Tanggal tidak valid. Pastikan tanggal selesai ≥ tanggal mulai.
+                  </p>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setIsPeriodDateModalOpen(false)}
+                  className="px-4 py-2 rounded-lg bg-purple-900/80 hover:bg-purple-800 text-purple-200 font-semibold text-xs cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-purple-950 font-extrabold text-xs shadow-md cursor-pointer"
+                >
+                  Terapkan Tanggal Periode
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import { PieChart, BarChart3, HardHat, Layers, Package } from 'lucide-react';
+import { PieChart, BarChart3, HardHat, Layers, Package, FileText } from 'lucide-react';
 import { MasterBahanItem, Transaction } from '../types';
 import { buildExpenseAnalytics, ExpenseCategoryStat } from '../utils/expenseAnalytics';
 import { formatRupiahBulat } from '../utils/terbilang';
+import { useLpjStore } from '../store/lpjStore';
 
 interface DashboardExpenseChartProps {
   transactions: Transaction[];
@@ -18,6 +19,36 @@ export const DashboardExpenseChart: React.FC<DashboardExpenseChartProps> = ({
   const [monthFilter, setMonthFilter] = useState<string>('ALL');
   const [detailTab, setDetailTab] = useState<DetailTab>('kategori');
   const [hoveredCatId, setHoveredCatId] = useState<string | null>(null);
+  const { rabPdfAcuan, setActiveTab } = useLpjStore();
+
+  const rabSummaryTotals = useMemo(() => {
+    if (!rabPdfAcuan || !rabPdfAcuan.bangunan || rabPdfAcuan.bangunan.length === 0) {
+      return null;
+    }
+    const totalAnggaran = rabPdfAcuan.bangunan.reduce((s, b) => s + (b.totalAnggaran || 0), 0);
+    const totalUpah = rabPdfAcuan.bangunan.reduce((s, b) => s + (b.totalUpahTukang || 0), 0);
+    const totalBahan = rabPdfAcuan.bangunan.reduce((s, b) => s + (b.totalBahan || 0), 0);
+    if (totalAnggaran > 0) {
+      return {
+        persenUpah: Math.round((totalUpah / totalAnggaran) * 1000) / 10,
+        persenBahan: Math.round((totalBahan / totalAnggaran) * 1000) / 10,
+        bangunanCount: rabPdfAcuan.bangunan.length,
+        fileName: rabPdfAcuan.fileName,
+      };
+    }
+    const avgUpah =
+      rabPdfAcuan.bangunan.reduce((s, b) => s + (b.persenUpahTukang || 0), 0) /
+      rabPdfAcuan.bangunan.length;
+    const avgBahan =
+      rabPdfAcuan.bangunan.reduce((s, b) => s + (b.persenBahan || 0), 0) /
+      rabPdfAcuan.bangunan.length;
+    return {
+      persenUpah: Math.round(avgUpah * 10) / 10,
+      persenBahan: Math.round(avgBahan * 10) / 10,
+      bangunanCount: rabPdfAcuan.bangunan.length,
+      fileName: rabPdfAcuan.fileName,
+    };
+  }, [rabPdfAcuan]);
 
   const analytics = useMemo(
     () => buildExpenseAnalytics(transactions, masterBahanList, monthFilter),
@@ -317,6 +348,30 @@ export const DashboardExpenseChart: React.FC<DashboardExpenseChartProps> = ({
                   <div className="text-[10px] text-purple-300">dr Total Belanja</div>
                 </div>
               </div>
+
+              {rabSummaryTotals && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('daftar-tukang')}
+                  className="w-full text-left rounded-xl bg-emerald-500/10 hover:bg-emerald-500/15 border border-emerald-400/35 px-3.5 py-2 flex items-center justify-between gap-2 transition cursor-pointer"
+                  title="Lihat detail acuan RAB PDF per bangunan di menu Daftar Upah Tukang"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <FileText className="w-4 h-4 text-emerald-300 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-bold text-emerald-300 truncate">
+                        Acuan RAB PDF ({rabSummaryTotals.bangunanCount} bangunan)
+                      </div>
+                      <div className="text-[10px] text-purple-200/85 truncate">
+                        Upah {rabSummaryTotals.persenUpah.toFixed(1)}% • Bahan {rabSummaryTotals.persenBahan.toFixed(1)}%
+                      </div>
+                    </div>
+                  </div>
+                  <span className="text-[10px] font-bold text-amber-300 shrink-0 underline">
+                    Lihat RAB
+                  </span>
+                </button>
+              )}
             </div>
 
             {/* Right Panel: Progress / Bar Breakdown */}

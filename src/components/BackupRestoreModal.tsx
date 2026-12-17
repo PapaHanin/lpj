@@ -44,6 +44,8 @@ export const BackupRestoreModal: React.FC = () => {
     absenTukangList,
     customBahanList,
     masterBahanList,
+    rabPdfAcuan,
+    rabBangunanMapping,
     undoSnapshots,
     redoSnapshots,
     saveManualSnapshot,
@@ -85,6 +87,8 @@ export const BackupRestoreModal: React.FC = () => {
         absenTukangList,
         customBahanList,
         masterBahanList,
+        rabPdfAcuan,
+        rabBangunanMapping,
       });
       const filename = downloadBackupJson(payload);
       showToast({

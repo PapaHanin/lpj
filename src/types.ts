@@ -211,6 +211,39 @@ export interface AbsenMingguanTukang {
   namaPelaksana?: string;
 }
 
+export interface RabBahanAcuanItem {
+  nama: string;
+  satuan?: string;
+  volume?: number;
+  hargaSatuan?: number;
+  subtotal: number;
+  persen?: number;
+  kategori?: string; // e.g. 'Bahan', 'Batu & Pasir', 'Alat / Lainnya'
+}
+
+export interface RabBuildingAcuan {
+  id: string;
+  bangunanNama: string;
+  sourceFileName?: string;
+  totalAnggaran: number;
+  totalUpahTukang: number;
+  persenUpahTukang: number;
+  totalBahan: number;
+  persenBahan: number;
+  totalLainnya: number;
+  persenLainnya: number;
+  daftarBahanDipakai: RabBahanAcuanItem[];
+  catatan?: string;
+}
+
+export interface RabPdfAcuanSummary {
+  fileName: string;
+  uploadedAt: string;
+  tahunAnggaran?: string;
+  bangunan: RabBuildingAcuan[];
+  catatanUmum?: string;
+}
+
 export interface DataSnapshot {
   id: string;
   savedAt: string;
@@ -222,4 +255,7 @@ export interface DataSnapshot {
   absenTukangList: AbsenMingguanTukang[];
   customBahanList: CustomBahanItem[];
   masterBahanList?: MasterBahanItem[];
+  rabPdfAcuan?: RabPdfAcuanSummary | null;
+  rabBangunanMapping?: Record<string, string>;
 }
+

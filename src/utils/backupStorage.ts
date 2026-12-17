@@ -6,6 +6,7 @@ import {
   CustomBahanItem,
   MasterBahanItem,
   PajakRowItem,
+  RabPdfAcuanSummary,
 } from '../types';
 
 export interface BackupDataPayload {
@@ -30,6 +31,8 @@ export interface BackupDataPayload {
     absenTukangList?: AbsenMingguanTukang[];
     customBahanList?: CustomBahanItem[];
     masterBahanList?: MasterBahanItem[];
+    rabPdfAcuan?: RabPdfAcuanSummary | null;
+    rabBangunanMapping?: Record<string, string>;
   };
 }
 
@@ -41,6 +44,8 @@ export const createBackupPayload = (state: {
   absenTukangList?: AbsenMingguanTukang[];
   customBahanList?: CustomBahanItem[];
   masterBahanList?: MasterBahanItem[];
+  rabPdfAcuan?: RabPdfAcuanSummary | null;
+  rabBangunanMapping?: Record<string, string>;
 }): BackupDataPayload => {
   return {
     app: 'ah-beres-lpj',
@@ -64,6 +69,8 @@ export const createBackupPayload = (state: {
       absenTukangList: state.absenTukangList || [],
       customBahanList: state.customBahanList || [],
       masterBahanList: state.masterBahanList || [],
+      rabPdfAcuan: state.rabPdfAcuan ?? null,
+      rabBangunanMapping: state.rabBangunanMapping || {},
     },
   };
 };
@@ -133,6 +140,11 @@ export const validateBackupPayload = (
       absenTukangList: Array.isArray(dataToVerify.absenTukangList) ? dataToVerify.absenTukangList : undefined,
       customBahanList: Array.isArray(dataToVerify.customBahanList) ? dataToVerify.customBahanList : undefined,
       masterBahanList: Array.isArray(dataToVerify.masterBahanList) ? dataToVerify.masterBahanList : undefined,
+      rabPdfAcuan: dataToVerify.rabPdfAcuan ?? undefined,
+      rabBangunanMapping:
+        dataToVerify.rabBangunanMapping && typeof dataToVerify.rabBangunanMapping === 'object'
+          ? dataToVerify.rabBangunanMapping
+          : undefined,
     },
   };
 
