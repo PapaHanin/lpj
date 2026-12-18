@@ -17,6 +17,7 @@ import {
 import { BangunanProyek, RabBuildingAcuan, RabPdfAcuanSummary } from '../types';
 import { useLpjStore } from '../store/lpjStore';
 import { formatRupiahBulat } from '../utils/terbilang';
+import { parseRabPdfLocallyInBrowser } from '../utils/clientRabPdfParser';
 
 interface RabPdfAcuanPanelProps {
   currentBangunan: BangunanProyek;
@@ -60,9 +61,14 @@ async function fetchJsonWithRetry(
           json?.error ||
           (response.status === 413
             ? 'Ukuran paket unggahan melebihi batas proxy server.'
-            : `Server mengembalikan status ${response.status}.`);
+            : `Server mengembalikan status ${response.status} (${url}).`);
         const err: any = new Error(errMsg);
-        err.noRetry = response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429;
+        err.status = response.status;
+        err.noRetry =
+          response.status >= 400 &&
+          response.status < 500 &&
+          response.status !== 408 &&
+          response.status !== 429;
         throw err;
       }
       if (!json) {
@@ -78,6 +84,104 @@ async function fetchJsonWithRetry(
     }
   }
   throw lastErr;
+}
+
+async function analyzeViaServerEndpoints(
+  file: File,
+  bytes: Uint8Array,
+  onProgress: (msg: string) => void
+): Promise<RabPdfAcuanSummary> {
+  const CHUNK_SIZE = 512 * 1024;
+  const totalChunks = Math.max(1, Math.ceil(bytes.length / CHUNK_SIZE));
+
+  onProgress(`Menyiapkan unggahan PDF (${totalChunks} bagian)...`);
+  try {
+    const startRes = await fetchJsonWithRetry('/api/rab/upload-start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fileName: file.name,
+        totalChunks,
+      }),
+    });
+
+    const jobId = startRes?.jobId;
+    if (!jobId) {
+      throw new Error('Gagal memulai sesi unggahan ke server.');
+    }
+
+    for (let idx = 0; idx < totalChunks; idx++) {
+      const start = idx * CHUNK_SIZE;
+      const end = Math.min(bytes.length, start + CHUNK_SIZE);
+      const chunkBytes = bytes.subarray(start, end);
+      const chunkB64 = uint8ToBase64(chunkBytes);
+
+      onProgress(`Mengunggah PDF (${idx + 1}/${totalChunks} bagian)...`);
+      await fetchJsonWithRetry('/api/rab/upload-chunk', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jobId,
+          chunkIndex: idx,
+          data: chunkB64,
+        }),
+      });
+    }
+
+    onProgress('Mengirim permintaan analisis AI (harap tunggu sebentar)...');
+    await fetchJsonWithRetry('/api/rab/upload-finish', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jobId }),
+    });
+
+    const maxPolls = 120;
+    for (let poll = 0; poll < maxPolls; poll++) {
+      await new Promise((r) => setTimeout(r, 1500));
+      onProgress(
+        `Sedang membaca isi RAB PDF & menghitung % upah dan bahan (${Math.round(
+          (poll + 1) * 1.5
+        )} dtk)...`
+      );
+
+      const statusRes = await fetchJsonWithRetry(
+        `/api/rab/job/${encodeURIComponent(jobId)}`,
+        {
+          method: 'GET',
+        }
+      );
+
+      if (statusRes?.status === 'done' && statusRes?.data) {
+        return statusRes.data as RabPdfAcuanSummary;
+      }
+      if (statusRes?.status === 'error') {
+        throw new Error(
+          statusRes?.error || 'Gagal membaca dokumen RAB PDF di server.'
+        );
+      }
+    }
+
+    throw new Error(
+      'Proses pembacaan PDF melebihi batas waktu tunggu. Silakan coba lagi.'
+    );
+  } catch (chunkErr: any) {
+    // Jika endpoint chunked 404 (mis. server versi lama hanya punya /api/rab/analyze-pdf)
+    if (chunkErr?.status === 404) {
+      onProgress('Mencoba jalur unggahan langsung ke server...');
+      const directRes = await fetchJsonWithRetry('/api/rab/analyze-pdf', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/pdf',
+          'X-File-Name': encodeURIComponent(file.name),
+        },
+        body: bytes.slice().buffer,
+      }, 0);
+      if (directRes?.data) {
+        return directRes.data as RabPdfAcuanSummary;
+      }
+    }
+    throw chunkErr;
+  }
 }
 
 export const RabPdfAcuanPanel: React.FC<RabPdfAcuanPanelProps> = ({
@@ -166,82 +270,28 @@ export const RabPdfAcuanPanel: React.FC<RabPdfAcuanPanelProps> = ({
         throw new Error('File yang dipilih bukan dokumen PDF yang valid.');
       }
 
-      // Bagi file menjadi potongan kecil (512 KB per request) agar tidak ditolak proxy/jaringan
-      const CHUNK_SIZE = 512 * 1024;
-      const totalChunks = Math.max(1, Math.ceil(bytes.length / CHUNK_SIZE));
-
-      setProgressText(`Menyiapkan unggahan PDF (${totalChunks} bagian)...`);
-      const startRes = await fetchJsonWithRetry('/api/rab/upload-start', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          fileName: file.name,
-          totalChunks,
-        }),
-      });
-
-      const jobId = startRes?.jobId;
-      if (!jobId) {
-        throw new Error('Gagal memulai sesi unggahan ke server.');
-      }
-
-      for (let idx = 0; idx < totalChunks; idx++) {
-        const start = idx * CHUNK_SIZE;
-        const end = Math.min(bytes.length, start + CHUNK_SIZE);
-        const chunkBytes = bytes.subarray(start, end);
-        const chunkB64 = uint8ToBase64(chunkBytes);
-
-        setProgressText(
-          `Mengunggah PDF (${idx + 1}/${totalChunks} bagian)...`
+      // Bagi file menjadi potongan kecil atau fallback otomatis ke pembacaan PDF lokal jika API 404/offline
+      let parsedSummary: RabPdfAcuanSummary;
+      let usedLocalFallback = false;
+      try {
+        parsedSummary = await analyzeViaServerEndpoints(file, bytes, (msg) =>
+          setProgressText(msg)
         );
-        await fetchJsonWithRetry('/api/rab/upload-chunk', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            jobId,
-            chunkIndex: idx,
-            data: chunkB64,
-          }),
-        });
-      }
-
-      setProgressText('Mengirim permintaan analisis AI (harap tunggu sebentar)...');
-      await fetchJsonWithRetry('/api/rab/upload-finish', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ jobId }),
-      });
-
-      // Polling hasil analisis di background (maks ~3 menit)
-      let parsedSummary: RabPdfAcuanSummary | null = null;
-      const maxPolls = 120;
-      for (let poll = 0; poll < maxPolls; poll++) {
-        await new Promise((r) => setTimeout(r, 1500));
-        setProgressText(
-          `Sedang membaca isi RAB PDF & menghitung % upah dan bahan (${Math.round(
-            ((poll + 1) * 1.5)
-          )} dtk)...`
-        );
-
-        const statusRes = await fetchJsonWithRetry(`/api/rab/job/${encodeURIComponent(jobId)}`, {
-          method: 'GET',
-        });
-
-        if (statusRes?.status === 'done' && statusRes?.data) {
-          parsedSummary = statusRes.data as RabPdfAcuanSummary;
-          break;
+      } catch (serverErr: any) {
+        const rawErrMsg = String(serverErr?.message || '');
+        const canFallbackLocal =
+          serverErr?.status === 404 ||
+          rawErrMsg === 'Failed to fetch' ||
+          rawErrMsg.toLowerCase().includes('networkerror') ||
+          rawErrMsg.includes('status 404');
+        if (!canFallbackLocal) {
+          throw serverErr;
         }
-        if (statusRes?.status === 'error') {
-          throw new Error(
-            statusRes?.error || 'Gagal membaca dokumen RAB PDF di server.'
-          );
-        }
-      }
-
-      if (!parsedSummary) {
-        throw new Error(
-          'Proses pembacaan PDF melebihi batas waktu tunggu. Silakan coba lagi atau unggah bagian rekapitulasi RAB yang lebih ringkas.'
+        setProgressText(
+          'Endpoint server tidak tersedia (404) — membaca teks PDF langsung di browser...'
         );
+        parsedSummary = await parseRabPdfLocallyInBrowser(file.name, bytes);
+        usedLocalFallback = true;
       }
 
       setRabPdfAcuan(parsedSummary, {
@@ -253,7 +303,9 @@ export const RabPdfAcuanPanel: React.FC<RabPdfAcuanPanelProps> = ({
       showToast({
         type: 'success',
         title: 'Acuan RAB PDF Berhasil Dibaca',
-        message: `${parsedSummary.bangunan.length} rincian bangunan diekstrak dari "${file.name}" sebagai acuan % upah & daftar bahan.`,
+        message: usedLocalFallback
+          ? `${parsedSummary.bangunan.length} rincian bangunan diekstrak langsung di browser dari "${file.name}".`
+          : `${parsedSummary.bangunan.length} rincian bangunan diekstrak dari "${file.name}" sebagai acuan % upah & daftar bahan.`,
       });
     } catch (err: any) {
       const rawMsg = String(err?.message || '');

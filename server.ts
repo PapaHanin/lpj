@@ -1,5 +1,7 @@
 import express from "express";
+import fs from "fs";
 import http from "http";
+import os from "os";
 import path from "path";
 import { createServer as createViteServer } from "vite";
 import { GoogleGenAI } from "@google/genai";
@@ -32,6 +34,74 @@ interface RabUploadJob {
 }
 
 const rabJobs = new Map<string, RabUploadJob>();
+const RAB_JOBS_TMP_DIR = path.join(os.tmpdir(), "lpj-rab-jobs");
+
+function ensureRabJobDir(jobId: string): string {
+  const safeId = jobId.replace(/[^a-zA-Z0-9_-]/g, "");
+  const dir = path.join(RAB_JOBS_TMP_DIR, safeId);
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function saveRabJobMeta(job: RabUploadJob) {
+  try {
+    const dir = ensureRabJobDir(job.id);
+    fs.writeFileSync(
+      path.join(dir, "meta.json"),
+      JSON.stringify({
+        id: job.id,
+        fileName: job.fileName,
+        totalChunks: job.totalChunks,
+        status: job.status,
+        data: job.data,
+        error: job.error,
+        createdAt: job.createdAt,
+        updatedAt: job.updatedAt,
+      })
+    );
+  } catch {
+    // ignore disk persistence failures
+  }
+}
+
+function loadRabJobFromDisk(jobId: string): RabUploadJob | undefined {
+  try {
+    const safeId = jobId.replace(/[^a-zA-Z0-9_-]/g, "");
+    const dir = path.join(RAB_JOBS_TMP_DIR, safeId);
+    const metaPath = path.join(dir, "meta.json");
+    if (!fs.existsSync(metaPath)) return undefined;
+    const raw = JSON.parse(fs.readFileSync(metaPath, "utf8"));
+    const chunks: (Buffer | null)[] = new Array(raw.totalChunks || 0).fill(null);
+    if (raw.status === "uploading") {
+      for (let i = 0; i < chunks.length; i++) {
+        const chunkPath = path.join(dir, `chunk-${i}.bin`);
+        if (fs.existsSync(chunkPath)) {
+          chunks[i] = fs.readFileSync(chunkPath);
+        }
+      }
+    }
+    const job: RabUploadJob = {
+      id: raw.id,
+      fileName: raw.fileName,
+      totalChunks: raw.totalChunks,
+      chunks,
+      status: raw.status,
+      data: raw.data,
+      error: raw.error,
+      createdAt: raw.createdAt,
+      updatedAt: raw.updatedAt,
+    };
+    rabJobs.set(job.id, job);
+    return job;
+  } catch {
+    return undefined;
+  }
+}
+
+function getRabJob(jobId?: string): RabUploadJob | undefined {
+  if (!jobId) return undefined;
+  return rabJobs.get(jobId) || loadRabJobFromDisk(jobId);
+}
 
 function cleanupExpiredRabJobs() {
   const cutoff = Date.now() - 15 * 60 * 1000;
@@ -39,6 +109,23 @@ function cleanupExpiredRabJobs() {
     if (job.updatedAt < cutoff) {
       rabJobs.delete(id);
     }
+  }
+  try {
+    if (fs.existsSync(RAB_JOBS_TMP_DIR)) {
+      for (const entry of fs.readdirSync(RAB_JOBS_TMP_DIR)) {
+        const full = path.join(RAB_JOBS_TMP_DIR, entry);
+        try {
+          const stat = fs.statSync(full);
+          if (stat.mtimeMs < cutoff) {
+            fs.rmSync(full, { recursive: true, force: true });
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
+  } catch {
+    // ignore
   }
 }
 
@@ -358,7 +445,7 @@ async function startServer() {
   const httpServer = http.createServer(app);
   httpServer.requestTimeout = 300000;
   httpServer.keepAliveTimeout = 65000;
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT) || 3000;
 
   app.use(express.json({ limit: "50mb" }));
   app.use(express.raw({ type: "application/pdf", limit: "30mb" }));
@@ -387,7 +474,7 @@ async function startServer() {
         ? fileName.trim()
         : "RAB_Proyek.pdf";
     const jobId = `rabjob-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    rabJobs.set(jobId, {
+    const job: RabUploadJob = {
       id: jobId,
       fileName: safeFileName,
       totalChunks: count,
@@ -395,7 +482,9 @@ async function startServer() {
       status: "uploading",
       createdAt: Date.now(),
       updatedAt: Date.now(),
-    });
+    };
+    rabJobs.set(jobId, job);
+    saveRabJobMeta(job);
     res.setHeader("Cache-Control", "no-store");
     return res.json({ success: true, jobId });
   });
@@ -407,7 +496,7 @@ async function startServer() {
       chunkIndex?: number;
       data?: string;
     };
-    const job = jobId ? rabJobs.get(jobId) : undefined;
+    const job = getRabJob(jobId);
     if (!job) {
       return res.status(404).json({
         error: "Sesi upload RAB tidak ditemukan atau sudah kedaluwarsa. Coba unggah ulang.",
@@ -420,8 +509,16 @@ async function startServer() {
     if (typeof data !== "string" || !data) {
       return res.status(400).json({ error: "Data bagian upload PDF kosong." });
     }
-    job.chunks[idx] = Buffer.from(data, "base64");
+    const buf = Buffer.from(data, "base64");
+    job.chunks[idx] = buf;
     job.updatedAt = Date.now();
+    try {
+      const dir = ensureRabJobDir(job.id);
+      fs.writeFileSync(path.join(dir, `chunk-${idx}.bin`), buf);
+      saveRabJobMeta(job);
+    } catch {
+      // ignore disk write error
+    }
     res.setHeader("Cache-Control", "no-store");
     return res.json({ success: true, receivedIndex: idx });
   });
@@ -429,7 +526,7 @@ async function startServer() {
   // Chunked RAB PDF Upload Step 3: Trigger Async Analysis
   app.post("/api/rab/upload-finish", (req, res) => {
     const { jobId } = (req.body || {}) as { jobId?: string };
-    const job = jobId ? rabJobs.get(jobId) : undefined;
+    const job = getRabJob(jobId);
     if (!job) {
       return res.status(404).json({
         error: "Sesi upload RAB tidak ditemukan. Silakan unggah ulang file PDF.",
@@ -446,6 +543,7 @@ async function startServer() {
     job.chunks = [];
     job.status = "processing";
     job.updatedAt = Date.now();
+    saveRabJobMeta(job);
 
     const cleanBase64 = fullBuffer.toString("base64");
     analyzeRabPdfBase64(job.fileName, cleanBase64)
@@ -453,6 +551,7 @@ async function startServer() {
         job.status = "done";
         job.data = result;
         job.updatedAt = Date.now();
+        saveRabJobMeta(job);
       })
       .catch((err: any) => {
         console.error("Background RAB PDF analysis error:", err);
@@ -461,6 +560,7 @@ async function startServer() {
           err?.message ||
           "Terjadi kesalahan saat menganalisis PDF RAB melalui Gemini API.";
         job.updatedAt = Date.now();
+        saveRabJobMeta(job);
       });
 
     res.setHeader("Cache-Control", "no-store");
@@ -470,7 +570,7 @@ async function startServer() {
   // Chunked RAB PDF Upload Step 4: Poll Job Status
   app.get("/api/rab/job/:jobId", (req, res) => {
     res.setHeader("Cache-Control", "no-store");
-    const job = rabJobs.get(req.params.jobId);
+    const job = getRabJob(req.params.jobId);
     if (!job) {
       return res.status(404).json({
         status: "error",
@@ -536,6 +636,13 @@ async function startServer() {
   app.post("/api/sync", (req, res) => {
     // Allows persistent sync or cloud echo
     res.json({ success: true, timestamp: new Date().toISOString() });
+  });
+
+  // Guarantee JSON 404 for unknown /api routes (avoid HTML SPA fallback on /api/*)
+  app.use("/api", (req, res) => {
+    res.status(404).json({
+      error: `Endpoint ${req.method} ${req.originalUrl} tidak tersedia pada server ini.`,
+    });
   });
 
   // Vite middleware for development vs static serve for production
