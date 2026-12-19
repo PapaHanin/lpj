@@ -4,6 +4,11 @@ import { useLpjStore } from '../store/lpjStore';
 import { ProjectProfile } from '../types';
 import { INITIAL_PROFILE } from '../utils/calculations';
 import { BULAN_LIST, getClosingDateForMonth, extractMonthAndYear } from '../utils/dateUtils';
+import {
+  resolveKopBaris1,
+  resolveKopBaris2,
+  resolveKopBaris3,
+} from './KopSekolahHeader';
 
 export const ProfileModal: React.FC = () => {
   const { isProfileModalOpen, closeProfileModal, profile, setProfile } = useLpjStore();
@@ -163,6 +168,85 @@ export const ProfileModal: React.FC = () => {
                   className="w-full text-sm font-bold text-slate-950 bg-white border-2 border-purple-900/30 rounded-xl px-3.5 py-2 focus:border-amber-500 focus:ring-2 focus:ring-amber-400 focus:outline-hidden"
                   required
                 />
+              </div>
+            </div>
+
+            {/* Pengaturan Kop Surat Kwitansi */}
+            <div className="pt-2 border-t border-purple-200/80 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-black text-purple-950 uppercase tracking-wide">
+                  Format Kop Surat Sekolah (Kwitansi Resmi)
+                </span>
+                <label className="inline-flex items-center gap-1.5 text-xs font-bold text-purple-900 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={form.kopTampilkanDiKwitansi !== false}
+                    onChange={(e) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        kopTampilkanDiKwitansi: e.target.checked,
+                      }))
+                    }
+                    className="w-4 h-4 accent-amber-500 rounded"
+                  />
+                  <span>Tampilkan Kop di Kwitansi</span>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-purple-950 uppercase tracking-wide mb-1">
+                    Kop Baris 1 (Pemda / Kabupaten)
+                  </label>
+                  <input
+                    type="text"
+                    value={form.kopBaris1 ?? ''}
+                    onChange={(e) => handleChange('kopBaris1', e.target.value)}
+                    placeholder={resolveKopBaris1(form)}
+                    className="w-full text-xs font-bold text-slate-950 bg-white border-2 border-purple-900/30 rounded-xl px-3 py-2 focus:border-amber-500 focus:ring-2 focus:ring-amber-400 focus:outline-hidden"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-purple-950 uppercase tracking-wide mb-1">
+                    Kop Baris 2 (Dinas / UPT Pendidikan)
+                  </label>
+                  <input
+                    type="text"
+                    value={form.kopBaris2 ?? ''}
+                    onChange={(e) => handleChange('kopBaris2', e.target.value)}
+                    placeholder={resolveKopBaris2(form)}
+                    className="w-full text-xs font-bold text-slate-950 bg-white border-2 border-purple-900/30 rounded-xl px-3 py-2 focus:border-amber-500 focus:ring-2 focus:ring-amber-400 focus:outline-hidden"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-purple-950 uppercase tracking-wide mb-1">
+                    Kop Baris 3 (Kecamatan)
+                  </label>
+                  <input
+                    type="text"
+                    value={form.kopBaris3 ?? ''}
+                    onChange={(e) => handleChange('kopBaris3', e.target.value)}
+                    placeholder={resolveKopBaris3(form)}
+                    className="w-full text-xs font-bold text-slate-950 bg-white border-2 border-purple-900/30 rounded-xl px-3 py-2 focus:border-amber-500 focus:ring-2 focus:ring-amber-400 focus:outline-hidden"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-purple-950 uppercase tracking-wide mb-1">
+                    Kode POS (Alamat Kop)
+                  </label>
+                  <input
+                    type="text"
+                    value={form.kopKodePos ?? ''}
+                    onChange={(e) => handleChange('kopKodePos', e.target.value)}
+                    placeholder="94477"
+                    className="w-full text-xs font-bold font-mono text-slate-950 bg-white border-2 border-purple-900/30 rounded-xl px-3 py-2 focus:border-amber-500 focus:ring-2 focus:ring-amber-400 focus:outline-hidden"
+                  />
+                </div>
               </div>
             </div>
           </div>

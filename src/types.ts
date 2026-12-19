@@ -61,6 +61,15 @@ export interface ProjectProfile {
   tempatPelunasan: string;
   tampilkanTarikTunaiDiBku?: boolean;
   posisiTarikTunaiDiBku?: PosisiTarikTunaiBku;
+  kopTampilkanDiKwitansi?: boolean;
+  kopBaris1?: string;
+  kopBaris2?: string;
+  kopBaris3?: string;
+  kopKodePos?: string;
+  kopLogoKiri?: string;
+  kopLogoKanan?: string;
+  kopShowLogoKiri?: boolean;
+  kopShowLogoKanan?: boolean;
 }
 
 export type ActiveTab =

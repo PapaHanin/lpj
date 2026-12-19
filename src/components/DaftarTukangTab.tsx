@@ -57,7 +57,6 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { HariKerjaRecord, PekerjaTukang, BangunanProyek } from '../types';
-import { RabPdfAcuanPanel } from './RabPdfAcuanPanel';
 
 export const DaftarTukangTab: React.FC = () => {
   const {
@@ -1586,12 +1585,6 @@ export const DaftarTukangTab: React.FC = () => {
           </div>
         </div>
       </div>
-
-      {/* Section 1B: Upload & Acuan RAB PDF per Bangunan (Non-Printable, Referensi Saja) */}
-      <RabPdfAcuanPanel
-        currentBangunan={currentBangunan}
-        realizedUpahBangunanIni={realizedUpahBangunanIni}
-      />
 
       {/* Section 2: Week Toolbar for the selected building (Non-Printable) */}
       <div className="bg-[#240838]/90 border border-purple-800/60 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-xl print:hidden">

@@ -4919,6 +4919,8 @@ export const useLpjStore = create<LpjState>()(
               state.selectedAbsenWeekId = 'absen-minggu-4';
             }
           }
+          state.rabPdfAcuan = null;
+          state.rabBangunanMapping = {};
         }
       },
     }

@@ -16,6 +16,12 @@ import {
   getDayValue,
   getKodeMtp,
 } from './bahanTukangUtils';
+import {
+  resolveKopBaris1,
+  resolveKopBaris2,
+  resolveKopBaris3,
+  resolveKopAlamatDisplay,
+} from '../components/KopSekolahHeader';
 
 export function exportLpjToExcel(
   profile: ProjectProfile,
@@ -491,7 +497,21 @@ export function exportLpjToExcel(
     const kwitansiTerbilang = terbilangRupiah(kwitansiNominal);
     const kwitansiTgl = formatToSlashDate(kwitansiTx?.tanggal || profile.tanggalTutupBuku);
 
+    const kopRows: (string | number)[][] =
+      profile.kopTampilkanDiKwitansi !== false
+        ? [
+            ['', '', resolveKopBaris1(profile), '', ''],
+            ['', '', resolveKopBaris2(profile), '', ''],
+            ['', '', resolveKopBaris3(profile), '', ''],
+            ['', '', (profile.namaSekolah || 'NAMA SEKOLAH').trim().toUpperCase(), '', ''],
+            ['', '', resolveKopAlamatDisplay(profile), '', ''],
+            ['========================================================================================'],
+            [''],
+          ]
+        : [];
+
     const sheet4Rows: (string | number)[][] = [
+      ...kopRows,
       ['', '', 'KWITANSI', '', ''],
       [''],
       ['Nomor BKU', `: ${kwitansiTx?.nomorBukti || 'BKU 01'}`],
@@ -506,17 +526,21 @@ export function exportLpjToExcel(
       [''],
       [''],
       [
+        'Mengetahui :',
+        '',
         'Setuju Bayar :',
         '',
         `Lunas Bayar : Lunas  ${kwitansiTgl}`,
         '',
-        kwitansiTgl,
+        `${profile.tempatPelunasan ? `${profile.tempatPelunasan}, ` : ''}${kwitansiTgl}`,
       ],
-      ['Kepala Sekolah', '', 'Bendahara', '', 'Yang Menerima'],
-      ['', '', '', '', ''],
-      ['', '', '', '', ''],
-      ['', '', '', '', ''],
+      ['Ketua P2SP', '', 'Kepala Sekolah', '', 'Bendahara', '', 'Yang Menerima'],
+      ['', '', '', '', '', '', ''],
+      ['', '', '', '', '', '', ''],
+      ['', '', '', '', '', '', ''],
       [
+        profile.namaKetuaP2S || profile.namaPanitia || '..................................',
+        '',
         profile.namaKepalaSekolah,
         '',
         profile.namaBendahara,
@@ -524,6 +548,8 @@ export function exportLpjToExcel(
         kwitansiTx?.penerima || '..................................',
       ],
       [
+        '',
+        '',
         `NIP. ${profile.nipKepalaSekolah}`,
         '',
         `NIP. ${profile.nipBendahara}`,
@@ -534,11 +560,13 @@ export function exportLpjToExcel(
 
     const ws4 = XLSX.utils.aoa_to_sheet(sheet4Rows);
     ws4['!cols'] = [
-      { wch: 22 },
-      { wch: 4 },
-      { wch: 35 },
-      { wch: 4 },
-      { wch: 28 },
+      { wch: 24 },
+      { wch: 2 },
+      { wch: 26 },
+      { wch: 2 },
+      { wch: 24 },
+      { wch: 2 },
+      { wch: 26 },
     ];
     XLSX.utils.book_append_sheet(wb, ws4, 'CETAK KWITANSI');
 
